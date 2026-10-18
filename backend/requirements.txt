@@ -1,0 +1,18 @@
+fastapi>=0.100.0
+uvicorn>=0.22.0
+python-multipart>=0.0.6
+pillow>=10.0.0
+numpy>=1.24.0
+scikit-learn>=1.2.0
+rembg>=2.0.50
+langgraph>=0.2.0
+google-generativeai>=0.8.0
+httpx>=0.24.0
+pydantic>=2.0.0
+sqlalchemy>=2.0.0
+cryptography>=42.0.0
+python-dotenv>=1.0.0
+# Headless HTML/CSS renderer (ARCHITECTURE-render-v2.md §6.1, §7).
+# Pinned exactly: the pin selects the Chromium build (revision 1248 /
+# Chromium 156.0.8078.4) — see docs/ARCHITECTURE-render-v2.md §10 R-1.
+playwright==1.64.0

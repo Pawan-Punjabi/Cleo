@@ -1,0 +1,44 @@
+# CLEO — local/production Compose stack for the backend runtime image.
+# The frontend (Vite/React) is a first-party dev server, not a service
+# dependency; run it with `npm run dev` at the repo root.
+#
+#   docker compose up --build        # start
+#   docker compose run --rm backend python -m pytest   # run the suite
+#
+# The image (see ./Dockerfile) bundles pinned Chromium for the headless
+# HTML/CSS renderer (docs/ARCHITECTURE-render-v2.md §7).
+name: cleo
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: cleo-backend:local
+    # Loopback-only by default; widen the host address only when another
+    # device must reach the service.
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      CLEO_ALLOWED_ORIGINS: "http://localhost:3000"
+      # Templates live at repo-root inside the image (R7 override).
+      CLEO_TEMPLATE_DIR: "/app/templates"
+    volumes:
+      - cleo-data:/app/backend/data
+      - cleo-uploads:/app/backend/static/uploads
+      - cleo-renders:/app/backend/static/renders
+    # Chromium needs scratch space beyond /dev/shm.
+    shm_size: "512mb"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+
+volumes:
+  cleo-data:
+  cleo-uploads:
+  cleo-renders:

@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Secrets & local env
+.env
+
+# Local database + dev token key (never commit; holds encrypted Canva tokens)
+backend/data/
+
+# Generated assets
+backend/static/uploads/
+backend/static/renders/
+
+# Build output
+frontend/dist/
+
+# OS
+.DS_Store
+Thumbs.db

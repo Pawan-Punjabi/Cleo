@@ -1,0 +1,16 @@
+{
+  "name": "Minimal Premium",
+  "category": "premium",
+  "ratios": ["1:1", "9:16", "16:9", "A4"],
+  "slots": [
+    { "id": "headline", "type": "headline", "x": 0.11, "y": 0.545, "w": 0.78, "h": 0.21, "align": "center" },
+    { "id": "subtext", "type": "subtext", "x": 0.18, "y": 0.715, "w": 0.64, "h": 0.08, "align": "center" },
+    { "id": "badge", "type": "badge", "x": 0.30, "y": 0.125, "w": 0.40, "h": 0.035, "align": "center" },
+    { "id": "cta", "type": "cta", "x": 0.36, "y": 0.80, "w": 0.28, "h": 0.05, "align": "center" },
+    { "id": "product", "type": "product", "x": 0.28, "y": 0.17, "w": 0.44, "h": 0.30, "align": "center" },
+    { "id": "disclaimer", "type": "disclaimer", "x": 0.15, "y": 0.935, "w": 0.70, "h": 0.03, "align": "center" },
+    { "id": "logo", "type": "logo", "x": 0.41, "y": 0.07, "w": 0.18, "h": 0.04, "align": "center" }
+  ],
+  "fonts": ["outfit", "plus_jakarta_sans"],
+  "notes": "Restrained luxury: fully centred stack inside a hairline inner frame, massive whitespace, single thin accent rule, letterspaced mono-ish badge, CTA as an underlined text link. Depth is flat (no blur shadows; only a soft ground under the product). Slot boxes are the reserved placement region at 1:1 (painted geometry must be contained within it; DESIGN §4.2)."
+}

@@ -1,0 +1,16 @@
+{
+  "name": "Split Diagonal",
+  "category": "dynamic",
+  "ratios": ["1:1", "9:16", "16:9", "A4"],
+  "slots": [
+    { "id": "headline", "type": "headline", "x": 0.07, "y": 0.09, "w": 0.62, "h": 0.20, "align": "left" },
+    { "id": "subtext", "type": "subtext", "x": 0.07, "y": 0.305, "w": 0.50, "h": 0.08, "align": "left" },
+    { "id": "badge", "type": "badge", "x": 0.07, "y": 0.835, "w": 0.24, "h": 0.06, "align": "left" },
+    { "id": "cta", "type": "cta", "x": 0.57, "y": 0.82, "w": 0.34, "h": 0.07, "align": "left" },
+    { "id": "product", "type": "product", "x": 0.26, "y": 0.22, "w": 0.50, "h": 0.58, "align": "center" },
+    { "id": "disclaimer", "type": "disclaimer", "x": 0.07, "y": 0.945, "w": 0.60, "h": 0.03, "align": "left" },
+    { "id": "logo", "type": "logo", "x": 0.76, "y": 0.06, "w": 0.18, "h": 0.06, "align": "right" }
+  ],
+  "fonts": ["outfit", "plus_jakarta_sans", "jetbrains_mono"],
+  "notes": "Dynamic split: an accent wedge cuts the canvas corner-to-corner via clip-path; the product straddles the seam, mono label rides the diagonal, and the CTA is a solid ink block on the accent field. Headline is left-aligned on the dark field (top-right on 16:9 the product sits right). Slot boxes are the reserved placement region at 1:1 (painted geometry must be contained within it; DESIGN §4.2)."
+}

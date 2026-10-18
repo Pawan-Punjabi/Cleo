@@ -1,0 +1,16 @@
+{
+  "name": "Product Hero",
+  "category": "product",
+  "ratios": ["1:1", "9:16", "16:9", "A4"],
+  "slots": [
+    { "id": "headline", "type": "headline", "x": 0.09, "y": 0.07, "w": 0.82, "h": 0.17, "align": "center" },
+    { "id": "subtext", "type": "subtext", "x": 0.15, "y": 0.765, "w": 0.70, "h": 0.06, "align": "center" },
+    { "id": "badge", "type": "badge", "x": 0.06, "y": 0.45, "w": 0.22, "h": 0.06, "align": "left" },
+    { "id": "cta", "type": "cta", "x": 0.34, "y": 0.84, "w": 0.32, "h": 0.07, "align": "center" },
+    { "id": "product", "type": "product", "x": 0.16, "y": 0.19, "w": 0.68, "h": 0.54, "align": "center" },
+    { "id": "disclaimer", "type": "disclaimer", "x": 0.10, "y": 0.94, "w": 0.80, "h": 0.03, "align": "center" },
+    { "id": "logo", "type": "logo", "x": 0.05, "y": 0.05, "w": 0.16, "h": 0.05, "align": "left" }
+  ],
+  "fonts": ["plus_jakarta_sans", "outfit"],
+  "notes": "The product is the hero: spotlight beam + grounded floor reflection, dominant 54-82% product, headline band at top, solid pill CTA + subtext at the bottom, badge as a left side tab. On 16:9 the headline overlays the product behind a top/bottom scrim. Slot boxes are the reserved placement region at 1:1 (painted geometry must be contained within it; DESIGN §4.2)."
+}

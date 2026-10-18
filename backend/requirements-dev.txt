@@ -1,0 +1,5 @@
+# Dev / test-only dependencies (ARCHITECTURE-v1 §3, REQ-7.2 AC3).
+# Mocked-Canva contract tests: respx mocks httpx at the transport layer.
+pytest>=8.0.0
+pytest-asyncio>=0.23.0
+respx>=0.21.0

@@ -1,0 +1,54 @@
+# ---------------------------------------------------------------------------
+# Build context: repository root (backend/ + templates/ go into the image).
+# Keep the context small and free of secrets.
+# ---------------------------------------------------------------------------
+
+# VCS / CI
+.git
+.gitignore
+.gitattributes
+.github
+
+# Python bytecode / caches / virtualenvs
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/.venv/
+venv/
+.venv/
+
+# Node / frontend (not part of the backend runtime image)
+node_modules/
+**/node_modules/
+frontend/dist/
+frontend/
+
+# Secrets & local credentials (never bake into layers)
+.env
+**/.env
+**/.env.*
+**/.npmrc
+*.pem
+*.key
+
+# Local runtime state (SQLite db, user uploads, generated renders)
+backend/data/
+backend/static/uploads/
+backend/static/renders/
+
+# Logs & scratch
+*.log
+**/*.log
+DESC.md
+DESIGN.md
+README.md
+docs/
+_parked/
+.agents/
+**/*.md
+
+# Editor / OS
+.DS_Store
+Thumbs.db

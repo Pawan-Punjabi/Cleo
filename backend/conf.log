@@ -1,0 +1,45 @@
+............F.................                                           [100%]
+================================== FAILURES ===================================
+_______________ test_generate_ad_full_response_matches_contract _______________
+
+client = <starlette.testclient.TestClient object at 0x0000020C32CDD710>
+renders_dir = WindowsPath('C:/Users/Pawan/AppData/Local/Temp/pytest-of-Pawan/pytest-124/test_generate_ad_full_response0/renders')
+contract_text = '# CLEO — REST API Contract (v1)\n\n**Document:** api-contract-v1.md\n**Status:** Committed baseline for v1 (REQ-7.1 A... api-contract-v1.md. Conformance gate: python -m pytest tests/test_contract_conformance.py. Approved by Archimedes.*\n'
+
+    def test_generate_ad_full_response_matches_contract(client, renders_dir, contract_text):
+        _assert_documented(contract_text, GENERATE_KEYS)
+    
+        body = client.post(
+            "/api/generate-ad",
+            json={
+                "product_name": "Aroma Diffuser",
+                "product_description": "Ceramic ultrasonic diffuser with warm ambient light.",
+                "offer_objective": "Clearance",
+                "palette_data": _compliant_palette(),
+                "product_bbox": _product_bbox(),
+            },
+        ).json()
+    
+        assert set(body) == GENERATE_KEYS
+    
+        # §4.4 run/render conventions.
+        assert RUN_ID_RE.match(body["run_id"]), body["run_id"]
+        assert set(body["rendered_image_urls"]) == set(RATIOS)
+        for url in body["rendered_image_urls"].values():
+>           assert RENDER_URL_RE.match(url), url
+E           AssertionError: /static/renders/run_43547755/iter1/1-1.png
+E           assert None
+E            +  where None = <built-in method match of re.Pattern object at 0x0000020C3295E7A0>('/static/renders/run_43547755/iter1/1-1.png')
+E            +    where <built-in method match of re.Pattern object at 0x0000020C3295E7A0> = re.compile('^/static/renders/run_[0-9a-f]{8}/[A-Za-z0-9-]+\\.png$').match
+
+tests\test_contract_conformance.py:337: AssertionError
+============================== warnings summary ===============================
+tests/test_contract_conformance.py::test_ingest_response_matches_contract
+tests/test_contract_conformance.py::test_ingest_url_response_matches_contract
+  C:\Users\Pawan\AppData\Local\Programs\Python\Python311\Lib\site-packages\sklearn\base.py:1336: ConvergenceWarning: Number of distinct clusters (2) found smaller than n_clusters (5). Possibly due to duplicate points in X.
+    return fit_method(estimator, *args, **kwargs)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_contract_conformance.py::test_generate_ad_full_response_matches_contract
+1 failed, 29 passed, 2 warnings in 179.93s (0:02:59)

@@ -1,0 +1,16 @@
+{
+  "name": "Sale Urgency",
+  "category": "sale",
+  "ratios": ["1:1", "9:16", "16:9", "A4"],
+  "slots": [
+    { "id": "headline", "type": "headline", "x": 0.06, "y": 0.095, "w": 0.88, "h": 0.16, "align": "center" },
+    { "id": "subtext", "type": "subtext", "x": 0.06, "y": 0.755, "w": 0.88, "h": 0.06, "align": "center" },
+    { "id": "badge", "type": "badge", "x": 0.60, "y": 0.482, "w": 0.26, "h": 0.06, "align": "right" },
+    { "id": "cta", "type": "cta", "x": 0.06, "y": 0.82, "w": 0.88, "h": 0.07, "align": "center" },
+    { "id": "product", "type": "product", "x": 0.05, "y": 0.24, "w": 0.44, "h": 0.48, "align": "left" },
+    { "id": "disclaimer", "type": "disclaimer", "x": 0.06, "y": 0.915, "w": 0.88, "h": 0.03, "align": "center" },
+    { "id": "logo", "type": "logo", "x": 0.06, "y": 0.075, "w": 0.20, "h": 0.05, "align": "left" }
+  ],
+  "fonts": ["outfit", "jetbrains_mono", "plus_jakarta_sans"],
+  "notes": "High-impact retail urgency: decorative marquee bands top/bottom (accent), a 12-point starburst carrying a '%' mark behind the discount_tag ribbon, a price block (decorative; renderer may hide), extruded uppercase headline and a full-width solid CTA. badge=discount_tag, subtext=subtext. Marquee text and the price block are decorative overlays, not slots, and sit partially in the platform bands by design (verify safe-zone score). Slot boxes are the reserved placement region at 1:1 (painted geometry must be contained within it; DESIGN §4.2)."
+}

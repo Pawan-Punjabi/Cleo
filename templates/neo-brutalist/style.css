@@ -1,0 +1,224 @@
+/* ============================================================================
+   CLEO poster template — neo-brutalist
+   3px ink borders, hard offset shadow blocks (no blur), uppercase mono labels,
+   grid ticks, electric accent. Display: JetBrains Mono. Body: Plus Jakarta Sans.
+   ========================================================================== */
+
+@font-face { font-family:"JetBrains Mono"; src:url("../../backend/static/fonts/JetBrainsMono.ttf") format("truetype"); font-weight:100 900; font-display:swap; }
+@font-face { font-family:"Plus Jakarta Sans"; src:url("../../backend/static/fonts/PlusJakartaSans.ttf") format("truetype"); font-weight:100 900; font-display:swap; }
+
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body { width:100%; height:100%; overflow:hidden; background:#000; }
+
+.poster {
+  --bg-1:#f2efe6; --bg-2:#e6e1d2; --bg-3:#d9d2be;
+  --text:#121212; --accent:#c6f24e; --accent-ink:#121212;
+  --ink:#121212;
+  --display:"JetBrains Mono", ui-monospace, monospace;
+  --sans:"Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --bw:.3vmin;              /* border weight */
+  --off:1.2vmin;            /* hard offset shadow distance */
+  --product-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 300'%3E%3Crect x='40' y='40' width='220' height='220' rx='24' fill='%23c6f24e'/%3E%3Crect x='85' y='85' width='130' height='130' rx='14' fill='%23101010'/%3E%3Ccircle cx='150' cy='150' r='34' fill='%23c6f24e'/%3E%3C/svg%3E");
+
+  position:relative; width:100vw; height:100vh; overflow:hidden; isolation:isolate;
+  color:var(--text); font-family:var(--sans);
+  background:linear-gradient(180deg, var(--bg-1) 0%, var(--bg-2) 100%);
+}
+
+.grid-field { position:absolute; inset:0; z-index:0; pointer-events:none; opacity:.5;
+  background-image:linear-gradient(var(--ink) .1vmin, transparent .1vmin),
+                   linear-gradient(90deg, var(--ink) .1vmin, transparent .1vmin);
+  background-size:12.5% 12.5%; -webkit-mask:linear-gradient(#000, transparent 30%, transparent 70%, #000);
+  mask:linear-gradient(#000, transparent 30%, transparent 70%, #000); }
+
+.topbar, .bottombar { position:absolute; left:0; right:0; z-index:6; display:flex; align-items:center;
+  background:var(--ink); color:var(--bg-1); }
+.bar-label { font-family:var(--display); font-weight:700; letter-spacing:.24em; text-transform:uppercase; }
+.bottombar { justify-content:flex-end; }
+
+.tick { position:absolute; z-index:6; width:2.4vmin; height:2.4vmin; border:var(--bw) solid var(--ink); }
+
+.poster [data-slot], .poster .decor { position:absolute; z-index:5; }
+
+/* --- product inside a hard-edged framed block --- */
+.slot-product { z-index:3; border:var(--bw) solid var(--ink); background:color-mix(in srgb, var(--bg-1) 55%, #fff);
+  box-shadow:var(--off) var(--off) 0 0 var(--ink); }
+.slot-product .product-cutout { position:relative; z-index:2; width:100%; height:100%; object-fit:contain; padding:6%;
+  filter:saturate(1.08) contrast(1.05); }
+.slot-product .product-grade { position:absolute; inset:0; z-index:3; mix-blend-mode:soft-light; opacity:.35;
+  background:linear-gradient(200deg, transparent 45%, var(--bg-3) 140%);
+  -webkit-mask:var(--product-image) no-repeat center / contain; mask:var(--product-image) no-repeat center / contain; }
+.slot-product .product-ground { display:none; }
+.slot-product .product-pool { display:none; }
+
+/* --- copy slots --- */
+.slot-headline { z-index:5; font-family:var(--display); font-weight:800; line-height:.98; letter-spacing:-.03em;
+  text-transform:uppercase; text-wrap:balance; }
+.slot-subtext { z-index:5; font-family:var(--sans); font-weight:600; line-height:1.4; }
+.slot-badge { z-index:5; display:inline-block; white-space:nowrap; font-family:var(--display); font-weight:700;
+  text-transform:uppercase; letter-spacing:.12em; color:var(--accent-ink); background:var(--accent);
+  border:var(--bw) solid var(--ink); padding:.9vmin 1.8vmin; }
+.slot-cta { z-index:5; display:block; font-family:var(--display); font-weight:700; letter-spacing:.06em;
+  text-transform:uppercase; text-align:center; color:var(--accent-ink); background:var(--accent);
+  border:var(--bw) solid var(--ink); box-shadow:var(--off) var(--off) 0 0 var(--ink);
+  padding:1.8vmin 2vmin; text-decoration:none; }
+.slot-disclaimer { z-index:5; font-family:var(--sans); font-weight:600; line-height:1.3; opacity:.8; }
+.slot-logo { z-index:7; object-fit:contain; }
+
+/* ============================================================================
+   RATIO: 1:1
+   ========================================================================== */
+.ratio-1-1 .topbar { top:0; height:6.5%; padding:0 3vmin; }
+.ratio-1-1 .bottombar { bottom:0; height:5%; padding:0 3vmin; }
+.ratio-1-1 .bar-label { font-size: calc(1.5vmin * var(--type-scale, 1)); }
+.ratio-1-1 .tick-tl { left:3%; top:9%; } .ratio-1-1 .tick-tr { right:3%; top:9%; }
+.ratio-1-1 .tick-bl { left:3%; bottom:9%; } .ratio-1-1 .tick-br { right:3%; bottom:9%; }
+.ratio-1-1 .slot-logo { left:3%; top:1.6%; width:18%; height:3.4%; }
+.ratio-1-1 .slot-headline { left:6%; top:12%; width:88%; font-size:calc(7.2vmin * var(--type-scale, 1)); }
+.ratio-1-1 .slot-product { left:52%; top:33%; width:42%; height:44%; }
+.ratio-1-1 .slot-badge { left:6%; top:40%; }
+.ratio-1-1 .slot-subtext { left:6%; top:47%; width:40%; font-size:calc(2.2vmin * var(--type-scale, 1)); }
+.ratio-1-1 .slot-cta { left:6%; top:60%; width:42%; font-size: calc(2.1vmin * var(--type-scale, 1)); }
+.ratio-1-1 .slot-disclaimer { left:6%; top:91.5%; width:60%; font-size: calc(1.2vmin * var(--type-scale, 1)); }
+
+/* ============================================================================
+   RATIO: 9:16
+   ========================================================================== */
+.ratio-9-16 .topbar { top:0; height:5.2%; padding:0 3vmin; }
+.ratio-9-16 .bottombar { bottom:0; height:4%; padding:0 3vmin; }
+.ratio-9-16 .bar-label { font-size: calc(1.35vmin * var(--type-scale, 1)); }
+.ratio-9-16 .tick-tl { display:none; } .ratio-9-16 .tick-tr { display:none; }
+.ratio-9-16 .tick-bl { display:none; } .ratio-9-16 .tick-br { display:none; }
+.ratio-9-16 .slot-logo { left:6%; top:1.4%; width:20%; height:2.6%; }
+.ratio-9-16 .slot-headline { left:8%; top:10%; width:86%; font-size:calc(8vmin * var(--type-scale, 1)); }
+.ratio-9-16 .slot-product { left:18%; top:31%; width:64%; height:26%; }
+.ratio-9-16 .slot-badge { left:8%; top:60%; }
+.ratio-9-16 .slot-subtext { left:8%; top:65%; width:84%; font-size:calc(2.1vmin * var(--type-scale, 1)); }
+.ratio-9-16 .slot-cta { left:8%; top:71%; width:84%; font-size: calc(2.1vmin * var(--type-scale, 1)); }
+.ratio-9-16 .slot-disclaimer { left:8%; top:76.5%; width:84%; font-size: calc(1.15vmin * var(--type-scale, 1)); }
+
+/* ============================================================================
+   RATIO: 16:9
+   ========================================================================== */
+.ratio-16-9 .topbar { top:0; height:9%; padding:0 3vmin; }
+.ratio-16-9 .bottombar { bottom:0; height:7%; padding:0 3vmin; }
+.ratio-16-9 .bar-label { font-size: calc(1.7vmin * var(--type-scale, 1)); }
+.ratio-16-9 .tick { display:none; }
+.ratio-16-9 .slot-logo { left:4%; top:2.6%; width:14%; height:4%; }
+.ratio-16-9 .slot-headline { left:5%; top:16%; width:52%; font-size:calc(5.8vmin * var(--type-scale, 1)); }
+.ratio-16-9 .slot-product { left:56%; top:16%; width:39%; height:68%; }
+.ratio-16-9 .slot-badge { left:5%; top:49%; }
+.ratio-16-9 .slot-subtext { left:5%; top:40%; width:44%; font-size:calc(1.9vmin * var(--type-scale, 1)); }
+.ratio-16-9 .slot-cta { left:5%; top:60%; width:44%; font-size: calc(1.9vmin * var(--type-scale, 1)); }
+.ratio-16-9 .slot-disclaimer { left:5%; top:84%; width:48%; font-size: calc(1.2vmin * var(--type-scale, 1)); }
+
+/* ============================================================================
+   RATIO: A4
+   ========================================================================== */
+.ratio-a4 .topbar { top:0; height:4.6%; padding:0 3vmin; }
+.ratio-a4 .bottombar { bottom:0; height:3.6%; padding:0 3vmin; }
+.ratio-a4 .bar-label { font-size: calc(1.4vmin * var(--type-scale, 1)); }
+.ratio-a4 .tick { display:none; }
+.ratio-a4 .slot-logo { left:5%; top:1.3%; width:18%; height:2.4%; }
+.ratio-a4 .slot-headline { left:7%; top:9%; width:86%; font-size:calc(7.6vmin * var(--type-scale, 1)); }
+.ratio-a4 .slot-product { left:17%; top:29%; width:66%; height:35%; }
+.ratio-a4 .slot-badge { left:7%; top:67%; }
+.ratio-a4 .slot-subtext { left:7%; top:72%; width:84%; font-size:calc(2.3vmin * var(--type-scale, 1)); }
+.ratio-a4 .slot-cta { left:7%; top:78.5%; width:86%; font-size: calc(2.3vmin * var(--type-scale, 1)); }
+.ratio-a4 .slot-disclaimer { left:7%; top:92.5%; width:60%; font-size: calc(1.3vmin * var(--type-scale, 1)); }
+
+/* ============================================================================
+   DESIGN-DECISION KNOB LAYER — ARCHITECTURE-render-v2.md §8.4
+   The renderer writes the §8 design plan onto <body> as classes + custom
+   properties (R8 mechanism). Every surface below is OPTIONAL: the archetype
+   defaults are the var(...) fallbacks and the base rules, so a template that
+   receives no plan renders exactly as authored. The layer never moves slot
+   geometry — the manifest.json reserved region still contains the painted box (DESIGN §4.2).
+   ========================================================================== */
+
+/* Keyword knobs (--density, --cta-style) are read with an anonymous style query
+   against the value the renderer writes on <body>; each also has a body-class
+   mirror in case the renderer writes the keyword as a class (DESIGN §10.1).
+   Numeric / keyword-compatible knobs are read directly with a fallback. */
+body { container-type: style; }
+
+/* --product-scale (0.6–1.2): product box multiplier, anchored to the ground. */
+.slot-product { transform: scale(var(--product-scale, 1)); transform-origin: 50% 50%; }
+
+/* --badge-display (block|none): badge visibility. `block` collapses to content
+   width so a visible badge never stretches. */
+.slot-badge { display: var(--badge-display, inline-block); width: max-content; }
+
+/* --cta-weight. */
+.slot-cta { font-weight: var(--cta-weight, 700); }
+
+/* --accent-strength (0–1): how much --accent the ground carries. */
+.poster::before { content:""; position:absolute; inset:0; z-index:1; pointer-events:none;
+  mix-blend-mode:soft-light; opacity:var(--accent-strength, .30);
+  background:radial-gradient(120% 90% at 80% 10%, var(--accent), transparent 62%); }
+
+/* ── ground-* body classes (DESIGN §6 recipes) ──────────────────────────────
+   The archetype's own .poster background is the default; a ground-* class
+   replaces the recipe. One canonical set, identical across the library. ── */
+body.ground-mesh .poster { background:
+  radial-gradient(85% 65% at 68% 18%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 62%),
+  linear-gradient(155deg, var(--bg-1), var(--bg-2) 55%, var(--bg-3)); }
+body.ground-vignette .poster { background:
+  radial-gradient(130% 105% at 50% 42%, transparent 52%, rgba(0,0,0,.42) 100%),
+  linear-gradient(160deg, var(--bg-1), var(--bg-3)); }
+body.ground-panel .poster { background:
+  linear-gradient(180deg, var(--bg-2) 0 48%, color-mix(in srgb, var(--bg-1) 72%, #000) 48% 100%); }
+body.ground-flat .poster { background: var(--bg-2); }
+body.ground-marquee .poster { background:
+  repeating-linear-gradient(90deg, color-mix(in srgb, var(--accent) 9%, transparent) 0 5vmin, transparent 5vmin 10vmin),
+  linear-gradient(180deg, var(--bg-1), var(--bg-2)); }
+body.ground-grain .poster { background: linear-gradient(160deg, var(--bg-1), var(--bg-3)); }
+body.ground-grain .poster::after { content:""; position:absolute; inset:0; z-index:2; pointer-events:none;
+  opacity:.05; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E"); }
+
+/* ── --density (compact|regular|airy): decorative furniture + copy rhythm ── */
+@container style(--density: compact) { .tick { display:none; } .slot-subtext { line-height:1.3; } }
+@container style(--density: airy)    { .tick { display:block; } .slot-subtext { line-height:1.55; } }
+@container style(--density: regular) { .tick { display:block; } .slot-subtext { line-height:1.4; } }
+body.density-compact .tick { display:none; }
+body.density-compact .slot-subtext { line-height:1.3; }
+body.density-airy .tick { display:block; }
+body.density-airy .slot-subtext { line-height:1.55; }
+body.density-regular .tick { display:block; }
+body.density-regular .slot-subtext { line-height:1.4; }
+
+/* ── --cta-style (pill|block|text) ── */
+@container style(--cta-style: pill)  { .slot-cta { background:var(--accent); color:var(--accent-ink); border:0; border-radius:999px; padding:1.4vmin 3vmin; } }
+@container style(--cta-style: block) { .slot-cta { background:var(--accent); color:var(--accent-ink); border:0; border-radius:0; padding:1.8vmin 2vmin; } }
+@container style(--cta-style: text)  { .slot-cta { background:transparent; color:var(--text); border:0; box-shadow:none; border-bottom:.3vmin solid var(--accent); padding:0 0 .6vmin; } }
+body.cta-pill  .slot-cta { background:var(--accent); color:var(--accent-ink); border:0; border-radius:999px; padding:1.4vmin 3vmin; }
+body.cta-block .slot-cta { background:var(--accent); color:var(--accent-ink); border:0; border-radius:0; padding:1.8vmin 2vmin; }
+body.cta-text  .slot-cta { background:transparent; color:var(--text); border:0; box-shadow:none; border-bottom:.3vmin solid var(--accent); padding:0 0 .6vmin; }
+
+/* ── optional engine hooks: data-goal / data-tone ── */
+body[data-tone="calm"] .grid-field { opacity:.22; }
+
+/* ── Pixel-owned extra knobs (not part of ARCH §8.4; each has a fallback so the
+   base design is unchanged when the plan omits it). These read this
+   archetype's existing decorative layers. ── */
+.grid-field  { opacity:var(--grid-strength, .5); }
+.slot-product .product-grade { opacity:calc(.35 * var(--grade-strength, 1)); }
+
+/* ── product image count & shape (DESIGN §10.3): optional pipeline directives.
+   media-single (default) | media-duo | media-multi  and  shape-square |
+   shape-tall | shape-wide. Off by default so the authored single-image design
+   renders exactly as before. ── */
+.slot-product .product-companion { position:absolute; right:-7%; bottom:-5%; z-index:5;
+  display:none; place-items:center; width:38%; aspect-ratio:1/1; padding:8%; overflow:hidden;
+  border:.2vmin solid color-mix(in srgb, var(--text) 42%, transparent);
+  border-radius:1.6vmin; background:color-mix(in srgb, var(--bg-1) 55%, #fff); }
+.slot-product .product-companion img { width:100%; height:100%; object-fit:contain; }
+body.media-duo   .slot-product .product-companion,
+body.media-multi .slot-product .product-companion { display:grid; }
+body.media-multi .slot-product .product-companion::after { content:""; position:absolute;
+  right:-1.6vmin; bottom:-1.6vmin; width:32%; aspect-ratio:1/1; border-radius:1.2vmin;
+  border:.2vmin solid color-mix(in srgb, var(--text) 42%, transparent);
+  background:color-mix(in srgb, var(--bg-1) 55%, #fff); }
+body.shape-tall .slot-product .product-cutout { padding:0 15%; }
+body.shape-wide .slot-product .product-cutout { padding:13% 0; }
+

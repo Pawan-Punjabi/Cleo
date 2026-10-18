@@ -1,0 +1,147 @@
+@import "tailwindcss";
+
+/* CLEO is a single light system per DESIGN.md.
+   --cleo-*   : DESIGN.md tokens, verbatim. The single source of truth.
+   --studio-* : legacy aliases kept so existing utility classes keep working;
+                they now resolve to the same light values as --cleo-*. */
+@layer base {
+  :root {
+    /* DESIGN.md tokens (verbatim) */
+    --cleo-primary: #000000;
+    --cleo-on-primary: #ffffff;
+    --cleo-ink: #000000;
+    --cleo-canvas: #ffffff;
+    --cleo-inverse-canvas: #000000;
+    --cleo-inverse-ink: #ffffff;
+    --cleo-hairline: #e6e6e6;
+    --cleo-hairline-soft: #f1f1f1;
+    --cleo-surface-soft: #f7f7f5;
+    --cleo-block-lime: #dceeb1;
+    --cleo-block-lilac: #c5b0f4;
+    --cleo-block-cream: #f4ecd6;
+    --cleo-block-pink: #efd4d4;
+    --cleo-block-mint: #c8e6cd;
+    --cleo-block-coral: #f3c9b6;
+    --cleo-block-navy: #1f1d3d;
+    --cleo-accent-magenta: #ff3d8b;
+    --cleo-success: #1ea64a;
+
+    /* Legacy studio aliases — now light, mapped onto the DESIGN.md system. */
+    --studio-canvas-bg: var(--cleo-canvas);
+    --studio-surface-1: var(--cleo-canvas);
+    --studio-surface-2: var(--cleo-surface-soft);
+    --studio-surface-3: var(--cleo-hairline-soft);
+    --studio-border-subtle: var(--cleo-hairline-soft);
+    --studio-border: var(--cleo-hairline);
+    --studio-border-hover: #cfcfcf;
+    --studio-primary: var(--cleo-primary);
+    --studio-primary-hover: #1a1a1a;
+    --studio-success: var(--cleo-success);
+    --studio-warning: #b7791f;
+    --studio-danger: #b42318;
+    --studio-text-primary: var(--cleo-ink);
+    --studio-text-secondary: #3d3d3d;
+    --studio-text-muted: #6f6f6f;
+  }
+
+  body {
+    background-color: var(--cleo-canvas);
+    color: var(--cleo-ink);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    letter-spacing: -0.011em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  code, pre, .font-mono {
+    font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  }
+}
+
+/* Dot grid — light editorial ground. */
+.studio-canvas-grid {
+  background-color: var(--cleo-canvas);
+  background-image: radial-gradient(rgba(0, 0, 0, 0.08) 1px, transparent 1px);
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #d8d8d8;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #b9b9b9;
+}
+
+/* Selection box — black ink on canvas, no heavy glow. */
+.studio-selection-box {
+  outline: 1.5px solid var(--cleo-primary);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+
+.studio-handle {
+  width: 7px;
+  height: 7px;
+  background: #ffffff;
+  border: 1.5px solid var(--cleo-primary);
+  border-radius: 1px;
+  position: absolute;
+}
+
+/* Floating toolbar — the one place a soft elevation is allowed (level 2). */
+.studio-toolbar {
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--cleo-hairline);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+}
+
+/* Form inputs — hairline stroke, focus via ring not fill. */
+.studio-input {
+  background: var(--cleo-canvas);
+  border: 1px solid var(--cleo-hairline);
+  color: var(--cleo-ink);
+  font-size: 11px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.studio-input:focus {
+  border-color: var(--cleo-primary);
+  outline: none;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+.studio-input::placeholder {
+  color: var(--studio-text-muted);
+}
+
+/* Pulse animation for active live agents */
+@keyframes multiplayer-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.08); opacity: 0.85; }
+}
+
+.multiplayer-badge {
+  animation: multiplayer-pulse 3s infinite ease-in-out;
+}
+
+/* Keyboard focus — a visible ring on every interactive element. */
+:where(button, a[href], input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--cleo-primary);
+  outline-offset: 2px;
+}
+
+/* Respect the user's motion preference across every animation. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
