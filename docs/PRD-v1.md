@@ -20,6 +20,31 @@
 
 ---
 
+## ⚠️ AS-BUILT ADDENDUM (2026-10-24) — read before this document's v2.0 scope
+
+The working product has evolved beyond the v2.0 scope above. Where this PRD and the code differ,
+**the code and `README.md` are truth**; the deltas:
+
+1. **Prompt-based operation is the core flow.** User inputs (photo + brief fields) plus the
+   deterministic CV outputs are assembled into a base prompt; each of the four agents refines the
+   slice of that prompt owned by its role (intel → audience/USP/tone/value props; art director →
+   copy, angles, archetypes, badges; canvas builder → execution/layout; critic → audit + fix).
+2. **Canva Connect publishing is PARKED.** The v1 integration and its contract live in
+   `_parked/canva/`. §5/§Canva roadmap items are frozen, not active. Renders are served by the
+   application itself (`/static/renders/{run_id}/iter{N}/…`).
+3. **Rendering moved to CLEO-owned engines:** Pillow compositor (default, byte-identical to the
+   original renderer) and opt-in headless-Chromium HTML rendering bound to the six frozen poster
+   templates under `templates/` with the decision layer (`ARCHITECTURE-render-v2.md` is the real
+   reference for this subsystem).
+4. **AI image generation runs through Google Flow** (browser-automation based), optional and
+   degrading to `_scene-plates` backgrounds — not through any paid API.
+5. **A standalone-agent surface exists** (`backend/app/agents/standalone/`): the four agents also
+   ship as self-contained, individually runnable modules (own card/prompt/CLI), defaulting to
+   `gemini-3.5-flash-lite` (highest free-tier allocation) with no LangSmith / no-external-platform
+   dependencies and deterministic fallbacks everywhere (D-10).
+
+---
+
 ## 1. Executive Summary & Product Vision
 
 CLEO is an autonomous multi-modal advertisement poster studio designed to eliminate the two primary barriers for solo sellers, e-commerce brands, and performance marketing agencies: the prohibitive cost/turnaround time of professional graphic designers and the guesswork of unverified ad layouts.
@@ -515,6 +540,101 @@ Requirements are classified by strict priority tiers:
 - **Output ratio selection** — `ratios` is already accepted on the request but not honored (`canvas_builder.py:48` hardcodes the four formats). That is a **defect to fix**, not a missing user input, and is tracked by the QA / leverage-existing findings.
 - **Design archetype** — already specified by REQ-4.3; only a frontend control to select it is missing.
 - **Product identity, `palette_data`, `product_bbox`** — already covered by EP-1 and the EP-14 chat input contract.
+
+---
+
+### EP-16: Rule-Driven Badge Engine & Price Block
+
+> **Source:** `docs/RESEARCH-poster-design-patterns.md` §4 **Proposal 1** (maps patterns P-B1, P-B2, P-B3, P-B5).
+> **Owning pipeline stage:** **Agent 2 Art Director** computes the badge kind, priority and price strings; **Agent 3 Canvas Builder / render layer** draws them into the existing `badge` slot (DESIGN §4.1) plus a price treatment.
+> **Deterministic vs model:** **Deterministic** — a bounded enum plus integer arithmetic. Only the badge/price *wording* may be model-assisted, and any model output is validated against the enum before use (never free text; no invented numbers).
+> **New inputs:** `discount_percent` / `price_text` (already specified in EP-15 REQ-15.4; `poster-input-spec.md` #10) and `campaign_goal` (`poster-input-spec.md` #9, EP-15 REQ-15.1). Additive and optional; absent → today's per-angle `discount_tag` template (REQ-3.1).
+> **Frozen-contract touchpoint:** OQ-1 **RESOLVED** (§8.4) — no dedicated `price` slot; the claim stays in the existing `badge` slot and the was/now pair is a decorative non-slot layer (`docs\DECISIONS-ep16-18-design.md` OQ-1). This epic does **not** assume any manifest or `slot.type` change.
+
+#### REQ-16.1: Rule-Driven Badge Taxonomy & Priority Resolver [P1]
+*As a seller, I want exactly one correct badge chosen from a fixed taxonomy so the poster never shows a wrong or self-contradictory badge.*
+- **AC1:** Agent 2 resolves exactly one badge from the enum `{sale, new, pre-order, sold-out, bestseller, limited, custom}`.
+- **AC2:** When several badges are applicable, a deterministic priority resolver picks the highest-priority one using the fixed order **Sold Out > Pre-order > Sale > New > Bestseller > Limited > Custom** (first match wins; exact ordering is a product decision owned here).
+- **AC3:** Badge copy stays within the REQ-3.1 AC3 `discount_tag` bound (≤25 chars) and is **clamped, not rejected**.
+- **AC4:** When the design plan sets `--badge-display: none` (e.g. the `awareness` goal, ARCH §8.2.1), the badge is dropped from `canvas_layouts` on readback (ARCH §8.5) and never audited.
+- **AC5:** Offline (no LLM key) resolves the taxonomy deterministically from the inputs — zero crashes, zero empty badges.
+
+#### REQ-16.2: Saving Calculator ("Save 30%") [P1]
+*As a shopper, I want the discount stated truthfully so the ad is never misleading.*
+- **AC1:** Given a was/now price pair or an explicit percentage, the saving is computed as `round_down((1 - now/was) * 100)` — it **never rounds up** and **never overstates** the real saving (Peregrine rule, P-B2).
+- **AC2:** The result renders as `"Save 30%"` or `"Up to 30% off"`; a computed percentage is never emitted from an unknown/guessed original price.
+- **AC3:** If the original price is absent or invalid, the calculator falls back cleanly to the existing per-angle `discount_tag` template.
+- **AC4:** Currency and number formatting are seeded by `region`/`locale` when present (EP-15 REQ-15.2), else default to today's formatting.
+
+#### REQ-16.3: Was/Now Price Pair [P2]
+*As a seller, I want the struck-through original price beside the sale price so the offer reads instantly.*
+- **AC1:** Renders a price pair in which the sale price is heavier and larger and the original price is struck-through and muted (P-B3).
+- **AC2:** The pair occupies the existing `badge` slot region **or** a decorative non-slot layer (ARCH §3.3); a dedicated `price` treatment is explicitly **deferred to OQ-1** — no new `slot.type` is assumed.
+- **AC3:** Discount colour follows the urgency semantics within the archetype's radius register (P-B5; DESIGN §1.2) and never bypasses the auditor's `--text`/`--accent` tokens.
+- **AC4:** The block stays contained in its reserved region (DESIGN §4.2); long prices shrink-to-fit and never overflow or truncate.
+
+---
+
+### EP-17: Staged-Scene Layer (Optional Product Staging)
+
+> **Source:** `docs/RESEARCH-poster-design-patterns.md` §4 **Proposal 2** (maps patterns P-I1, P-I2, P-I3, P-I5).
+> **Owning pipeline stage:** a **new stage between pre-graph ingest and Agent 3 Canvas Builder**, or a **compose step inside the render layer**. It consumes the existing `clean_image_paths` + `palette_data` (+ the new `scene`/`tone` factors) and outputs a staged backdrop/cutout the template uses as background art.
+> **Deterministic vs model:** **Hybrid** — scene-family and light-direction selection are deterministic (rule table); the actual pixel staging (seating the product on a plausible surface) **needs a model / staging provider**.
+> **New inputs:** an optional `scene` factor (family + framing) and the existing `tone` factor (`poster-input-spec.md` #14). Additive and optional.
+> **Frozen-contract touchpoint:** the staged image enters as **background art / decorative non-slot layer — never a new slot**; OQ-2 and OQ-4 are **RESOLVED** (§8.4) — staging stays background-art-only, the cutout stays exact, and product re-lighting is out of scope (`docs\DECISIONS-ep16-18-design.md` OQ-2; `docs\DECISIONS-ep16-18-feasibility.md` §3).
+
+#### REQ-17.1: Optional Product-Staging Scene Families [P1]
+*As a seller, I want the option to place my product in a believable scene so the poster looks shot, not pasted.*
+- **AC1:** An optional `scene` factor carries a family enum `{Studio, Kitchen, Nature, Desk, Festive}` plus framing `{straight-on, flat-lay}`; when absent the pipeline renders **today's grounded cut-out** (DESIGN §5) with no regression.
+- **AC2:** Staging keeps the cutout **exact** and changes only the world around it: surface + props + a **matched one-direction light** + **contact shadow** + **floor reflection** (P-I1, P-I2).
+- **AC3:** The scene family and light direction are chosen by a **deterministic rule table** from the `scene`/`tone` factors; the same factors yield the same staging decision.
+- **AC4:** The staged image is emitted as **background art / a decorative non-slot layer** (ARCH §3.3, §8.5) — it never appears in `canvas_layouts` and is **never audited**; copy still sits on a scrim so contrast never depends on the staged pixels (DESIGN §5.4).
+- **AC5:** **Graceful degradation:** if the staging model/provider is unavailable or times out, the run falls back to today's grounded cut-out without failing `generate-ad` (NFR §10.4).
+
+#### REQ-17.2: Scene "Collections" (Constant Light Across a Set) [P2]
+*As an agency marketer, I want a set of outputs that share one lighting and background so a campaign looks cohesive.*
+- **AC1:** When more than one output is derived from a single design plan, a *collection* holds lighting and background constant across the set (P-I3).
+- **AC2:** Collection derivation depends on the output-set work of Research Proposal 7, which is **out of scope for EP-17** (dependency noted, not built here).
+
+---
+
+### EP-18: Thumbnail "Squint Gate" in the Compliance Loop
+
+> **Source:** `docs/RESEARCH-poster-design-patterns.md` §4 **Proposal 3** (maps patterns P-C2, P-K3, P-R5).
+> **Owning pipeline stage:** **Agent 4 Compliance Critic** — which already audits real pixels via DOM readback (ARCH §3.4/§5.1) — inside the existing **≤3-iteration self-correction loop** (REQ-5.3).
+> **Deterministic vs model:** **Deterministic** (image heuristic + threshold).
+> **Frozen-contract touchpoint:** **none** — it adds one audit predicate and (optionally) one `layout_overrides` correction; no manifest key, no `slot.type` value and no `GenerateResponse` key change.
+
+#### REQ-18.1: Rendered Thumbnail Legibility Assertion (~150px) [P1]
+*As a media buyer, I want every poster to stay legible as a feed thumbnail so the ad works at the size people actually see it.*
+- **AC1:** On each iteration, Agent 4 downscales the **composed** poster to ~150px on its shorter side and evaluates, via an edge/contrast heuristic on the **composited PNG already in state** (`rendered_images[ratio]`, `canvas_builder.py:133`) — **not** "the live pixels the DOM readback produces," which is geometry, not pixels (`DECISIONS-ep16-18-feasibility.md` §2.1) — whether the **dominant element** (headline or, in `product-hero`, the product) remains legible.
+- **AC2:** A failed squint check is a compliance violation carrying a quantitative sub-score, folded into the existing compliance report alongside contrast/density/safe-zone (P-C2, P-K3).
+- **AC3:** On failure the actuator may raise `--type-scale`/contrast through the existing `layout_overrides` mechanism; the cyclic loop still converges within **≤3 iterations** and re-audits the repaired pixels (REQ-5.3).
+- **AC4:** Deterministic: identical rendered pixels yield an identical verdict; no model call and no network access.
+- **AC5:** No contract change — `canvas_layouts` element vocabulary, `GenerateResponse` keys and `rendered_image_urls` are unchanged (ARCH §2.3).
+- **AC6:** **Product-dominant squint failure is REPORT-ONLY in v1.** Where the dominant element is the `product` (e.g. `product-hero`) and the squint check fails, Agent 4 records the violation + sub-score but applies **no geometric repair** — the existing actuator can only move the headline and has no product-safe delta. The existing copy-dominant repair (AC3) is reused wherever it applies. A product-scale/framing override key is a **bounded follow-up**, not v1 (`DECISIONS-ep16-18-feasibility.md` §2.3 S2).
+
+#### REQ-18.2: Bounded Proof Claims [P2]
+*As a brand owner, I want the copy layer to never overstate performance so my ads stay truthful.*
+- **AC1:** Any performance "proof" claim in generated copy (conversion lifts, recall figures, staged-conversion effects) is **capped/validated** so the copy layer never asserts an unsourced number (P-R5).
+- **AC2:** Absent explicitly supplied, sourced data, copy avoids numeric performance claims entirely.
+
+---
+
+#### EP-16–EP-18: Contract Open Questions (RESOLVED — Chief, 2026-10-19)
+
+These are the frozen-contract touchpoints raised by the three epics above. **All four are now RESOLVED**; none adds a `manifest.json` key or a `slot.type` value. Design rulings cite `docs\DECISIONS-ep16-18-design.md` (Pixel); feasibility verdicts cite `docs\DECISIONS-ep16-18-feasibility.md` (Archimedes).
+
+| # | Open question (RESOLVED) | Owner(s) | Ruling |
+|---|---|---|---|
+| **OQ-1** | Is a dedicated **`price` slot** (a new `slot.type`) wanted, or should the was/now price pair reuse the `badge` slot region / ride as a **decorative non-slot layer**? | **Chief + Pixel** | **No new `price` slot.type.** The claim stays in the existing `badge` slot bound to `discount_tag`; the was/now pair is a decorative non-slot layer. Zero frozen-surface change (`DECISIONS-ep16-18-design.md` OQ-1). |
+| **OQ-2** | Does the staged scene stay **background-art-only** (decorative non-slot, no contract change), or is **model-assisted product re-lighting** in scope? | **Chief + Pixel** (contract) + **Archimedes/Frontline** (feasibility) | **Staged scene stays background-art-only** (decorative non-slot); the product cutout stays **exact**; model-assisted re-lighting is **OUT of scope** for v1/v2 (`DECISIONS-ep16-18-design.md` OQ-2; `DECISIONS-ep16-18-feasibility.md` §3). |
+| **OQ-3** | Do the badge taxonomy and price fields bind only through the existing `variant_spec.discount_tag` (≤25 chars), or need new `variant_spec` fields? | **Chief + Pixel** | **Bind only through the existing `variant_spec.discount_tag`** plus injected `--price-*` content vars for the was/now pair; **no new required `variant_spec` field**; structured `badge_kind`/`price_was`/`price_now` are optional/additive per R6 (`DECISIONS-ep16-18-design.md` OQ-3). |
+| **OQ-4** | Can the Chromium/CSS pipeline reproduce the ~150px squint heuristic and a staged scene? | **Archimedes + Frontline** | **Squint gate feasible now** (deterministic raster heuristic over the composed PNG); **staged backdrop feasible with bounded work**; **product re-lighting needs a model and is out of scope** (not required by REQ-17.1 AC2) (`DECISIONS-ep16-18-feasibility.md` §0/§2/§3). |
+
+**Follow-ups (not ACs, not blockers):**
+- **Inspector** — (a) apply Pixel's recommended **test-only containment check** for the decorative price layer's copy-safe box (the price numerals are visually copy and must not drift into the 9:16 right rail or the bottom band; `DECISIONS-ep16-18-design.md` OQ-1 "Recommended test-only extension"); (b) **squint-threshold calibration + determinism test** (same PNG → identical verdict; `DECISIONS-ep16-18-feasibility.md` §2.3 S1, §2.5).
+- **Input spec** — the optional `scene` field (family + framing) must be added to `docs\poster-input-spec.md` for EP-17 (REQ-17.1) to be reachable (`DECISIONS-ep16-18-feasibility.md` §3.3 T6).
 
 ---
 

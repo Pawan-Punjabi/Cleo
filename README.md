@@ -1,115 +1,173 @@
 # CLEO — Adaptive Multi-Modal Autonomous Advertisement Poster Studio 🚀
 
-> **A Serious Engineering & Agentic AI System for Automated High-Converting Ad Creative Production**
+> **A prompt-based multi-agent AI system that turns a raw product photo + a short brief into compliant, high-converting ad posters — no design tools, no manual resizing.**
 
-![CLEO Architecture](https://img.shields.io/badge/LangGraph-Multi--Agent-cyan?style=for-the-badge)
-![FastAPI](https://img.shields.io/badge/FastAPI-Python_3.11-emerald?style=for-the-badge)
-![Canva API](https://img.shields.io/badge/Canva-Connect_REST_API-purple?style=for-the-badge)
-![React + Vite](https://img.shields.io/badge/Frontend-React_19_--_Tailwind_CSS-blue?style=for-the-badge)
-
----
-
-## 🌟 Executive Summary & Pitch to Evaluation Panel
-
-> *"Sir, traditional poster design automation just takes text and pastes it onto a static pre-made template—which often looks misaligned and artificial.*
-> 
-> *Our project, **CLEO**, is an **Autonomous Multi-Agent Advertisement Poster Studio**. A user drops a raw photo of a product (e.g. taken from a phone) along with a basic product title.*
-> 
-> 1. **Algorithmic Computer Vision**: The system isolates the product via `rembg` (U2-Net segmentation), estimates visual gaze direction, and extracts a 5-color dominant hex palette using **K-Means clustering**.
-> 2. **Multi-Agent Strategy**: Using a **LangGraph state graph**, specialized AI agents formulate market copy, generate **A/B visual variants** (Feature-focused vs. Urgency-focused), and execute atomic **Canva Connect REST API** operations.
-> 3. **Responsive Re-Layout**: The ad is programmatically rendered across 4 target aspect ratios without simple stretching (**1:1 Square, 9:16 Story/Reels, 16:9 Banner, A4 Print Poster**).
-> 4. **Multimodal Saliency & Compliance Critic**: An automated critic agent audits the draft against **WCAG 2.1 text contrast math**, the **20% text surface density rule**, and platform UI safe zones. If the quality score falls below 0.85, the critic **triggers an autonomous micro-correction feedback loop** to fix contrast and layout alignment before publishing."*
+![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph_cyclic--pipeline-cyan?style=for-the-badge)
+![FastAPI](https://img.shields.io/badge/Backend-FastAPI_Python_3.11-emerald?style=for-the-badge)
+![Gemini](https://img.shields.io/badge/LLM-Gemini__flash--lite__with__deterministic__fallback-purple?style=for-the-badge)
+![React + Vite](https://img.shields.io/badge/Frontend-React_19_--_Vite_--_Tailwind-blue?style=for-the-badge)
 
 ---
 
-## 🏗️ 4-Agent LangGraph System Architecture
+## 🌟 What CLEO Actually Is (as-built, October 2026)
+
+CLEO is **prompt-driven**: the user provides inputs (a product photo and a short brief), the system
+**builds a working prompt** from those inputs plus deterministic computer-vision outputs, and then
+**four specialist agents each refine the portion of the prompt that belongs to their role**. Nothing
+renders until the refined spec is complete — and every agent degrades to a deterministic fallback so
+the studio works even with **zero LLM quota**.
+
+### The flow in one pass
 
 ```
-                    [ Raw Product Photo + Basic Description ]
-                                       │
-                                       ▼
-                   ┌───────────────────────────────────────┐
-                   │  Algorithmic Computer Vision Engine   │
-                   │  - rembg Background Removal           │
-                   │  - K-Means Dominant Color Clustering   │
-                   │  - Gaze Direction & Bounding Box Math  │
-                   └───────────────────┬───────────────────┘
-                                       │
-                                       ▼
-                   ┌───────────────────────────────────────┐
-                   │ 1. Product & Market Intelligence Agent│
-                   │ - Scrapes product specs & USP         │
-                   │ - Extracts target audience persona    │
-                   └───────────────────┬───────────────────┘
-                                       │
-                                       ▼
-                   ┌───────────────────────────────────────┐
-                   │      2. Visual Art Director Agent     │
-                   │ - Formulates Variant A & Variant B    │
-                   │ - Enforces Z/F-pattern gaze hierarchy  │
-                   └───────────────────┬───────────────────┘
-                                       │
-                                       ▼
-                   ┌───────────────────────────────────────┐
-                   │   3. Canva Programmatic Canvas Agent  │
-                   │ - Maps 1:1, 9:16, 16:9, A4 layouts     │
-                   │ - Executes Canva Connect REST payloads│
-                   └───────────────────┬───────────────────┘
-                                       │ (Draft Preview Render)
-                                       ▼
-                   ┌───────────────────────────────────────┐
-                   │  4. Saliency & Ad Compliance Critic   │
-                   │ - WCAG 2.1 Luminance Contrast Math    │
-                   │ - 20% Text Density & Safe Zones Check │
-                   │ - Simulates Visual Eye Flow Heatmap   │
-                   └───────────────────┬───────────────────┘
-                                       │
-                   ┌───────────────────┴───────────────────┐
-             [Score ≥ 0.85]                          [Score < 0.85]
-                   │                                       │
-                   ▼                                       ▼
-       ┌────────────────────────┐             ┌────────────────────────┐
-       │ Multi-Format Publisher │             │ Feedback Loop back to  │
-       │ (1:1, 9:16, 16:9, A4)  │             │ Art Director & Canvas   │
-       └────────────────────────┘             └────────────────────────┘
+[ User inputs: product photo + brief ]
+        │  (name, offer, audience, tone, campaign goal, ratios,
+        │   variant, staging archetype, design style, color theme,
+        │   mood tags, brand kit…)
+        ▼
+[ Algorithmic CV layer — deterministic, no LLM ]
+        - rembg (U2-Net) background removal
+        - K-Means dominant color palette (+ OKLab harmony notes)
+        - bounding box + gaze-direction estimation
+        ▼
+[ Base prompt assembled from user inputs + CV outputs ]
+        ▼
+[ 4 specialist agents refine their slice of the prompt ]
+   1. Market Intelligence  → refines audience, USP, value props, tone
+   2. Visual Art Director  → refines copy & design (6 psychology angles,
+                             A/B variants, hero words, badges, archetype)
+   3. Canvas Builder       → executes the refined spec: binds 6 poster
+                             templates, re-lays elements per ratio, renders
+   4. Compliance Critic    → audits the result, mutates layout overrides,
+                             sends it back for a smarter re-render
+        ▼
+[ Draft → audit → fix loop (max 3 iterations) ]
+        ▼
+[ Multi-format publish: 1:1, 9:16, 16:9, A4 (+ 4:3, 3:4, 4:5, 2:3, 11:17) ]
+        PNGs land in backend/static/renders/{run_id}/iter{N}/ and are
+        served as URLs by FastAPI.
 ```
+
+**Key design rule (D-10):** an LLM failure (quota, outage, bad key) **never fails a run** — every
+agent falls back to a deterministic baseline (rule-based templates + CV math), so CLEO works fully
+offline with zero Gemini usage.
 
 ---
 
-## ⚡ Technical Breakdown & Fast Algorithmic Layer
+## 🏗️ The 4-Agent Refinement Pipeline (LangGraph)
 
-Per project specifications, deterministic computer vision & mathematical computations run locally on zero-cost algorithms for sub-second execution:
+Implemented as a cyclic `StateGraph` in `backend/app/agents/orchestrator.py` sharing one
+`AdEngineState` dict; the streaming chat pipeline (`POST /api/agent/chat`) runs the same graph and
+emits `CLEO-SSE-Chat-Pipeline/1` events per step.
 
-| Engine Layer | Component / Tool | Technical Implementation & Rationale |
+| # | Agent (file) | Refines | LLM | Deterministic fallback |
+|---|---|---|---|---|
+| 1 | Market Intelligence — `market_intelligence.py` | Audience persona, core USP, moodboard keywords, tone, 3 value props | Gemini (optional) | Rule-based persona/USP templates |
+| 2 | Visual Art Director — `art_director.py` | 6-angle psychology matrix (social proof → value comparison), A/B variants, hero words, badge/tag, staging archetype | Gemini (optional) | Category → archetype map + curated hero words |
+| 3 | Canvas Builder — `canvas_builder.py` | Executes: template binding, ratio re-layout (no stretching), design-plan knobs | Only for AI backdrop generation | Full template templates + layout math |
+| 4 | Compliance Critic — `compliance_critic.py` | Accepts or fixes: multi-point WCAG 2.1 AA contrast, 20% text-density rule, platform safe zones, saliency eye-flow, squint gate | **Never needs LLM** | Pure CV math + actuator deltas |
+
+```
+market_intel → art_director → canvas_builder → compliance_critic
+                                    ↑____(rebuild: critic applied overrides)____↑
+```
+
+The critic's **actuator** writes concrete fixes (`enforce_text_color_hex`,
+`headline_font_scale`, `headline_y_offset_px`, `clamp_right_rail`) into
+`variant_spec.layout_overrides`, which the Canvas Builder applies on iterations 2–3. Approval
+requires an overall score ≥ 0.85.
+
+---
+
+## 🖼️ Rendering Engines & Image Generation
+
+* **Default engine (`pil`):** Pillow-based compositor using the shipped fonts
+  (Playfair Display, Outfit, Plus Jakarta Sans, JetBrains Mono — OFL fonts in
+  `backend/static/fonts/`). Byte-identical behavior to the original renderer.
+* **HTML engine (`html`, opt-in via `CLEO_RENDER_ENGINE=html`):** headless-Chromium rendering
+  (Playwright, pinned Chromium 156) of the **6 poster templates** in `templates/`
+  (bold-editorial, minimal-premium, neo-brutalist, product-hero, sale-urgency, split-diagonal),
+  each a frozen `template.html + style.css + manifest.json` triple bound through
+  `app.render.template_binder` / `app.render.templates.TemplateResolver`. A decision layer
+  (`app/render/decision.py`) derives per-ratio knobs from a six-factor design plan.
+* **Scene plates:** `templates/_scene-plates/` (desk / festive / kitchen / nature / studio ×
+  flat-lay / straight-on) provide photographic backgrounds for staged scenes and as fallbacks.
+* **Google Flow image generation (optional):** `app/llm/google_flow.py` + a Playwright profile
+  (`backend/data/google_flow_profile/`) drive browser-based Gemini image generation for AI
+  backdrops; `scripts/setup_google_flow.py` re-authenticates. Unauthenticated ⇒ deterministic
+  scenes are used instead (never a failure).
+
+> **Canva Connect publishing is parked:** the v1 Canva integration lives in `_parked/canva/`
+> with its contract docs. Current CLEO renders stay product-side (URLs served by FastAPI) and
+> publishing to external destinations is on the roadmap.
+
+---
+
+## 🧩 Standalone Agents (no LangSmith, decoupled from the graph)
+
+`backend/app/agents/standalone/` contains the four agents again as **self-contained, individually
+runnable modules** — each with its own agent card (name / description / tools), prompt, LLM access
+and deterministic fallback:
+
+```powershell
+python -m app.agents.standalone.market_intelligence_agent --demo
+python -m app.agents.standalone.art_director_agent --demo
+python -m app.agents.standalone.canvas_builder_agent --demo      # deterministic, 0 quota
+python -m app.agents.standalone.compliance_critic_agent --demo   # deterministic, 0 quota
+```
+
+Model strategy: `gemini-3.5-flash-lite` by default — the highest free-tier allocation
+(~500 requests/day vs ~20 for the 3.5+ Flash tiers, limits are per project *and* per model).
+Per-agent override: `CLEO_AGENT_<KEY>_MODEL=...` in `backend/.env`. Agents 3 and 4 are pure
+deterministic math and never consume quota.
+
+---
+
+## ⚡ Technical Stack (as-built)
+
+| Layer | Component | Notes |
 | :--- | :--- | :--- |
-| **Backend API** | FastAPI (Python 3.11) | Async non-blocking API endpoints with automatic Pydantic schema validation. |
-| **Orchestration** | LangGraph | Cyclic state graph enabling autonomous feedback self-correction loops. |
-| **Segmentation** | `rembg` (U2-Net) | Local ONNX background removal, zero third-party API costs or cloud limits. |
-| **Color Math** | K-Means Clustering (`scikit-learn`) | Extracts dominant hex palette (`#1E293B`, `#38BDF8`), computes relative luminance. |
-| **Contrast Audit** | WCAG 2.1 Formula | $L = 0.2126 R_{lin} + 0.7152 G_{lin} + 0.0722 B_{lin}$. Audits contrast ratio ($C = \frac{L1 + 0.05}{L2 + 0.05}$). |
-| **Collision Math** | 2D AABB Intersection | Axis-Aligned Bounding Box math prevents text collisions & enforces 20% text rule. |
-| **Canvas Engine** | Canva Connect REST API | Programmatic atomic element placements, autofill transactions, and high-res export. |
-| **Frontend** | React 19 + Vite + Tailwind CSS | Sleek glassmorphic dashboard with live agent workflow status and aspect ratio tabs. |
+| Backend API | FastAPI (Python 3.11) | `/api/generate-ad` (sync) and `POST /api/agent/chat` (SSE streaming) |
+| Orchestration | LangGraph cyclic StateGraph | 4 nodes + conditional self-correction loop |
+| LLM | `google-generativeai` via `app/llm/gemini.py` | Isolated module, streaming, model fallback chain, quota-safe |
+| Segmentation | `rembg` (U2-Net ONNX) | Local, zero API cost |
+| Color math | K-Means (`scikit-learn`) + OKLab notes | Dominant hex palette, perceptual harmonies |
+| Compliance | WCAG 2.1 luminance, 2D AABB, saliency, squint gate | `app/cv_tools/*` — all deterministic |
+| Rendering | Pillow (default) / Chromium HTML (opt-in) | 6 frozen templates + decision layer |
+| Image gen | Google Flow (browser automation) | Optional, fallback to scene plates |
+| Frontend | React 19 + Vite + Tailwind | Glassmorphic studio: chat column, canvas, mixboard sidebar, brand kit vault |
+| Persistence | SQLite (`backend/data/cleo.db`) | Brand kits, tokens (Canva parked) |
 
 ---
 
-## 🚀 Quick Start & Installation
+## 🚀 Quick Start
 
-### 1. Launch FastAPI Backend
+### 1. FastAPI backend
 
 ```bash
 cd backend
 python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
-*Backend runs on `http://localhost:8000`. Interactive OpenAPI documentation available at `http://localhost:8000/docs`.*
 
-### 2. Launch React Dashboard
+*Runs on `http://localhost:8000`; OpenAPI docs at `/docs`. GEMINI_API_KEY in `backend/.env` is
+optional — without it CLEO runs entirely on its deterministic fallbacks.*
+
+### 2. React dashboard
 
 ```bash
 cd frontend
+npm install       # first time / after cleaning node_modules
 npm run dev
 ```
-*Frontend runs on `http://localhost:3000` with automated API proxying.*
+
+*Runs on `http://localhost:3000` with API proxying configured in `vite.config.ts`.*
+
+### 3. Run the test suite
+
+```bash
+cd backend
+python -m pytest tests/ -q
+```
 
 ---
 
@@ -119,30 +177,40 @@ npm run dev
 Cleo/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py                  # FastAPI Application Entrypoint
-│   │   ├── api/routes.py            # Ingestion, Generation, & Compliance Endpoints
-│   │   ├── agents/                  # 4 LangGraph Agents (Intel, Director, Canva, Critic)
-│   │   ├── cv_tools/                # Pure Math & Algorithmic CV Tools (WCAG, K-Means, rembg)
-│   │   └── canva_engine/            # Canva Connect REST API & Responsive Renderer
-│   └── requirements.txt
-├── frontend/                        # React 19 + Vite + Tailwind CSS Dashboard
-│   ├── src/
-│   │   ├── components/              # Ingestion, Intelligence, A/B Toggle, Canvas, Critic UI
-│   │   ├── App.tsx
-│   │   └── main.tsx
-│   └── package.json
-└── sample_data/                     # Pre-loaded sample product images for 1-click testing
+│   │   ├── main.py                  # FastAPI entrypoint (.env loader, CORS, static mount)
+│   │   ├── api/                     # routes.py, routes_agent.py (SSE chat), routes_brand.py
+│   │   ├── agents/                  # 4 LangGraph agent nodes (intel, director, canvas, critic)
+│   │   │   └── standalone/          # 4 self-contained agents (own cards, prompts, CLIs)
+│   │   ├── agent_runtime/           # per-node instrumented wrappers + run emitter (SSE)
+│   │   ├── cv_tools/                # deterministic CV math (WCAG, K-Means, gaze, saliency…)
+│   │   ├── canva_engine/            # layout adapter + renderer (Canva parked; rendering kept)
+│   │   ├── llm/                     # gemini.py (isolated SDK), image_gen.py, google_flow.py
+│   │   └── render/                  # templates.py, template_binder.py, decision.py, engine.py
+│   ├── data/                        # cleo.db + google_flow_profile (gitignored, local-only)
+│   ├── static/                      # fonts/ (OFL) + phase1 backdrop assets + renders/uploads/
+│   └── tests/                       # offline-first pytest suite (contracts, CV, agents)
+├── frontend/                        # React 19 + Vite studio (chat, canvas, mixboard)
+├── templates/                       # 6 poster templates + _scene-plates backgrounds
+├── docs/                            # PRD, architecture, specs, QA reports + evidence
+├── _parked/canva/                   # v1 Canva Connect integration (parked, contract kept)
+├── compose.yaml · Dockerfile        # containerized backend
+└── README.md · DESC.md · DESIGN.md  # this file, project description, frontend design ref
 ```
 
 ---
 
-## 🎓 Evaluation Checklist & Demo Highlights
+## 🎓 Demo Highlights (updated for the current build)
 
-When presenting this project to evaluators:
-
-- [x] **Raw Photo Cutout**: Upload a product photo to observe instant `rembg` background isolation.
-- [x] **K-Means Hex Palette**: Highlight the 5 dominant hex chips extracted via mathematical clustering.
-- [x] **A/B Variant Toggle**: Switch between **Variant A (Minimalist Specs)** and **Variant B (Urgency Offer)** to view visual strategy shifts.
-- [x] **Responsive Aspect Adaptation**: Click through **1:1 Square, 9:16 Story, 16:9 Banner, and A4 Print** to showcase dynamic element repositioning without simple stretching.
-- [x] **Canva REST API Payload**: Click *"Canva API Payload"* to inspect live programmatic atomic operation JSON.
-- [x] **Compliance Auditor**: View real-time **WCAG contrast ratio score**, **20% text rule calculation**, **platform safe margin checks**, and **eye-tracking saliency flow**.
+- [x] **Photo → cutout → palette:** upload any product photo; `rembg` isolates it and K-Means
+      prints the 5 dominant hex chips.
+- [x] **Prompt refinement, live:** the chat column streams each agent's refinement
+      (`run.started` → per-step events → `run.completed`) — watch the base prompt sharpen into
+      audience + copy + layout + audit in one pass.
+- [x] **A/B variant toggle:** Variant A (minimal feature spec) vs B (urgency offer) with distinct
+      psychology angles.
+- [x] **Responsive re-layout:** click 1:1 / 9:16 / 16:9 / A4 — elements reposition mathematically,
+      no stretching.
+- [x] **Compliance loop	in action:** see the critic apply layout overrides and force a re-render
+      (iterations 2–3) until every audit passes or the loop is exhausted — with the score visible.
+- [x] **Zero-quota mode:** unset the Gemini key and run the whole studio on deterministic
+      fallbacks; also try the standalone agent CLIs above.
