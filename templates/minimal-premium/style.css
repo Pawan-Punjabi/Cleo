@@ -117,6 +117,23 @@ html, body { width:100%; height:100%; overflow:hidden; background:#000; }
 .ratio-a4 .slot-cta { top:78%; font-size: calc(2.4vmin * var(--type-scale, 1)); }
 .ratio-a4 .slot-disclaimer { top:92.5%; width:70%; font-size: calc(1.3vmin * var(--type-scale, 1)); }
 
+/* --- decorative was/now price pair (EP-16; NOT a slot — ARCH §3.3) ---------
+   Injected content vars --price-was / --price-now (quoted strings, the
+   --disclaimer-text channel, DESIGN §1.3); unset → both pseudos render "" and
+   the layer disappears. Centred with the stack, inside the ratio copy-safe box
+   (DESIGN §3.2), never a [data-slot]. Crisp radius register (restrained). */
+.poster [data-price] { position:absolute; z-index:6; display:flex; align-items:baseline;
+  gap:1.3vmin; max-inline-size:46%; white-space:nowrap; pointer-events:none;
+  font-family:var(--sans); line-height:1; }
+[data-price] .price-was::before { content:var(--price-was, ""); text-decoration:line-through;
+  font-weight:500; font-size:calc(2.4vmin * var(--type-scale, 1)); opacity:.5; }
+[data-price] .price-now::before { content:var(--price-now, ""); font-weight:500;
+  font-size:calc(4.2vmin * var(--type-scale, 1)); }
+.ratio-1-1  [data-price] { left:50%; transform:translateX(-50%); top:83.5%; }
+.ratio-9-16 [data-price] { left:50%; transform:translateX(-50%); top:70%; }
+.ratio-16-9 [data-price] { left:50%; transform:translateX(-50%); top:76%; }
+.ratio-a4   [data-price] { left:50%; transform:translateX(-50%); top:84%; }
+
 /* ============================================================================
    DESIGN-DECISION KNOB LAYER — ARCHITECTURE-render-v2.md §8.4
    The renderer writes the §8 design plan onto <body> as classes + custom
@@ -213,3 +230,81 @@ body.media-multi .slot-product .product-companion::after { content:""; position:
 body.shape-tall .slot-product .product-cutout { padding:0 15%; }
 body.shape-wide .slot-product .product-cutout { padding:13% 0; }
 
+/* ============================================================================
+   EP-17 STAGED-SCENE LAYER — decorative non-slot background art (REQ-17.1)
+   Off by default: `.bg-art` is display:none and every other rule below is
+   gated on a `body.scene-*` class the renderer injects. With no scene factor
+   the base design paints exactly as authored (pixel-verified). Scene art is
+   never a slot / slot.type / canvas_layouts entry.
+
+   Renderer contract (backend/app/render):
+     body.scene-<family>          family in studio|kitchen|nature|desk|festive
+     --scene-image:url(data:...)  plate data-URI from templates/_scene-plates
+     --scene-light-angle: <deg>   key-light azimuth: 0 = above, 90 = right,
+                                  180 = below, 270 = left (clockwise from top)
+     --scene-reflection: <0..1>   floor-reflection opacity
+   ========================================================================== */
+.bg-art { position:absolute; inset:0; z-index:0; pointer-events:none; display:none;
+  background-image:
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--bg-1) 62%, transparent) 0%,
+      color-mix(in srgb, var(--bg-3) 34%, transparent) 100%),
+    var(--scene-image, none);
+  background-repeat:no-repeat, no-repeat;
+  background-size:100% 100%, cover;
+  background-position:0 0, 50% 50%; }
+
+body.scene-studio .bg-art,
+body.scene-kitchen .bg-art,
+body.scene-nature .bg-art,
+body.scene-desk .bg-art,
+body.scene-festive .bg-art { display:block; }
+
+/* floor reflection: a flipped, masked copy of the exact cutout below the slot */
+body.scene-studio .slot-product::after,
+body.scene-kitchen .slot-product::after,
+body.scene-nature .slot-product::after,
+body.scene-desk .slot-product::after,
+body.scene-festive .slot-product::after {
+  content:""; position:absolute; left:0; right:0; top:99%; height:72%; z-index:1;
+  pointer-events:none;
+  background-image:var(--product-image); background-repeat:no-repeat;
+  background-size:contain; background-position:center top;
+  transform:scaleY(-1);
+  opacity:var(--scene-reflection, .22);
+  filter:blur(.12vmin);
+  -webkit-mask-image:linear-gradient(to top, #000 0%, rgba(0,0,0,.5) 30%, transparent 72%);
+  mask-image:linear-gradient(to top, #000 0%, rgba(0,0,0,.5) 30%, transparent 72%); }
+
+/* matched one-direction light: the shadow falls along the light ray, so its
+   offset is (-sin, cos) of the azimuth; the lit edge and the grade start on
+   the source side, i.e. gradient angle = azimuth + 180deg. */
+body.scene-studio .slot-product .product-ground,
+body.scene-kitchen .slot-product .product-ground,
+body.scene-nature .slot-product .product-ground,
+body.scene-desk .slot-product .product-ground,
+body.scene-festive .slot-product .product-ground {
+  transform:translateX(-50%)
+    translateX(calc(sin(var(--scene-light-angle, 315deg)) * -1.1vmin))
+    translateY(calc(cos(var(--scene-light-angle, 315deg)) * .45vmin)); }
+
+body.scene-studio .slot-product .product-grade,
+body.scene-kitchen .slot-product .product-grade,
+body.scene-nature .slot-product .product-grade,
+body.scene-desk .slot-product .product-grade,
+body.scene-festive .slot-product .product-grade {
+  background:linear-gradient(calc(var(--scene-light-angle, 315deg) + 180deg),
+    rgba(255,255,255,.24) 0%, transparent 42%, var(--bg-2) 128%); }
+
+/* rim light on the lit side, masked to the exact cutout shape */
+body.scene-studio .slot-product::before,
+body.scene-kitchen .slot-product::before,
+body.scene-nature .slot-product::before,
+body.scene-desk .slot-product::before,
+body.scene-festive .slot-product::before {
+  content:""; position:absolute; inset:0; z-index:3; pointer-events:none;
+  background:linear-gradient(calc(var(--scene-light-angle, 315deg) + 180deg),
+    rgba(255,255,255,.45) 0%, transparent 22%);
+  -webkit-mask:var(--product-image) no-repeat center / contain;
+  mask:var(--product-image) no-repeat center / contain;
+  opacity:.5; mix-blend-mode:screen; }

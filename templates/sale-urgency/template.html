@@ -11,6 +11,7 @@
 
   <main class="poster" role="img" aria-label="Poster: sale urgency template">
 
+    <div class="bg-art" aria-hidden="true"></div>
     <div class="bg-wash" aria-hidden="true"></div>
     <div class="stripe-field" aria-hidden="true"></div>
 
@@ -19,9 +20,9 @@
     <div class="marquee marquee-top" aria-hidden="true"><span>FLASH SALE</span><i>&#9733;</i><span>ENDS TONIGHT</span><i>&#9733;</i><span>FLASH SALE</span><i>&#9733;</i><span>ENDS TONIGHT</span><i>&#9733;</i></div>
     <div class="marquee marquee-bottom" aria-hidden="true"><span>LIMITED STOCK</span><i>&#9733;</i><span>FREE DELIVERY</span><i>&#9733;</i><span>LIMITED STOCK</span><i>&#9733;</i><span>FREE DELIVERY</span><i>&#9733;</i></div>
 
-    <!-- decorative starburst + price block -->
+    <!-- decorative starburst + was/now price pair (EP-16; NOT slots — ARCH §3.3) -->
     <div class="decor-burst" aria-hidden="true"><span>%</span></div>
-    <div class="decor-price" aria-hidden="true"><s>&#8377;4,199</s><b>&#8377;2,499</b></div>
+    <div class="price" data-price aria-hidden="true"><s class="price-was"></s><b class="price-now"></b></div>
 
     <figure class="slot-product" data-slot="product">
       <div class="product-pool" aria-hidden="true"></div>

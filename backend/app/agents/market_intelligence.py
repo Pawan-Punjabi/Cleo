@@ -19,13 +19,27 @@ def run_market_intelligence_agent(state: AdEngineState) -> AdEngineState:
     offer_obj = state.get("offer_objective", "")
     palette = state.get("palette_data", {})
 
+    # EP-15 (REQ-15.1/15.2/15.3): user-supplied brief inputs. Empty strings add
+    # no prompt lines and create no overrides, so the baseline prompt/output is
+    # unchanged when the caller omits them.
+    campaign_goal = str(state.get("campaign_goal") or "").strip()
+    audience = str(state.get("audience") or "").strip()
+    tone_of_voice = str(state.get("tone_of_voice") or "").strip()
+    brief_context = ""
+    if campaign_goal:
+        brief_context += f"\n            Campaign Goal (authoritative): {campaign_goal}"
+    if audience:
+        brief_context += f"\n            Target Audience (authoritative): {audience}"
+    if tone_of_voice:
+        brief_context += f"\n            Tone of Voice (authoritative): {tone_of_voice}"
+
     prompt = f"""
             Analyze this product for an automated high-converting ad campaign:
             Product Name: {prod_name}
             Offer / Objective: {offer_obj}
             Description: {prod_desc}
             Dominant Color: {palette.get('dominant_hex', '#1e293b')}
-            Accent Color: {palette.get('accent_hex', '#38bdf8')}
+            Accent Color: {palette.get('accent_hex', '#38bdf8')}{brief_context}
 
             Return JSON with:
             - target_audience: string
@@ -56,6 +70,13 @@ def run_market_intelligence_agent(state: AdEngineState) -> AdEngineState:
                 "Instant Performance Boost"
             ]
         }
+
+    # REQ-15.2 AC2 / REQ-15.3 AC2: the caller's audience and tone are
+    # authoritative over the inferred values (both live and fallback paths).
+    if audience:
+        intel["target_audience"] = audience
+    if tone_of_voice:
+        intel["tone_of_voice"] = tone_of_voice
 
     # Inject color harmony recommendations
     intel["brand_palette"] = {

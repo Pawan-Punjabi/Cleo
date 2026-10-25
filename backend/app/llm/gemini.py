@@ -25,12 +25,24 @@ import json
 import logging
 import os
 import time
-
+import warnings
 from typing import Optional
+
+# Suppress noisy SDK deprecation warnings in stdout/stderr
+warnings.filterwarnings("ignore", category=FutureWarning)
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MODEL_ID = "gemini-3.8-flash"
+DEFAULT_MODEL_ID = "gemini-3.5-flash-lite"
+FALLBACK_MODEL_IDS = [
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-3.1-flash-lite",
+    "gemini-3-flash-preview",
+    "gemma-4-31b-it",
+    "gemini-3.5-flash",
+    "gemini-3.8-flash",
+]
 
 _RETRY_BACKOFF_SECONDS = 1.0
 _MAX_CHUNK_CHARS = 4096
@@ -39,6 +51,16 @@ _MAX_CHUNK_CHARS = 4096
 def get_model_id() -> str:
     """D-1: exact live model id, overridable by env, never hardcoded."""
     return (os.getenv("GEMINI_MODEL") or "").strip() or DEFAULT_MODEL_ID
+
+
+def get_model_candidates() -> list[str]:
+    """Ordered candidate list of models for automatic fallback on quota exhaustion."""
+    primary = get_model_id()
+    candidates = [primary]
+    for mid in FALLBACK_MODEL_IDS:
+        if mid not in candidates:
+            candidates.append(mid)
+    return candidates
 
 
 def get_api_key() -> str:
@@ -78,8 +100,8 @@ def stream_completion(agent: str, prompt: str) -> Optional[str]:
     """Sync streaming call designed to run inside ``asyncio.to_thread`` workers.
 
     Returns the full completion text on success, or ``None`` on terminal
-    failure after one retry. Each chunk is forwarded as ``llm.delta`` live
-    when an emitter is bound to the current run.
+    failure after trying fallback models and retries. Each chunk is forwarded as
+    ``llm.delta`` live when an emitter is bound to the current run.
     """
     try:
         import google.generativeai as genai
@@ -93,30 +115,49 @@ def stream_completion(agent: str, prompt: str) -> Optional[str]:
 
     genai.configure(api_key=configured)
 
+    candidates = get_model_candidates()
     last_error: Optional[BaseException] = None
-    for attempt in (0, 1):
-        try:
-            if attempt:
-                time.sleep(_RETRY_BACKOFF_SECONDS)
-            model = genai.GenerativeModel(get_model_id())
-            response = model.generate_content(prompt, stream=True)
-            chunks = []
-            emitter = _emitter_for_run()
-            for chunk in response:
-                delta = getattr(chunk, "text", None) or ""
-                if not delta:
-                    continue
-                chunks.append(delta)
-                if emitter is not None:
-                    # llm.delta rides the same thread-safe emit path the
-                    # agent wrappers use; native deltas never leak base64.
-                    emitter.llm_delta(agent, delta[:_MAX_CHUNK_CHARS])
-            return "".join(chunks)
-        except Exception as exc:
-            last_error = exc
-            _warn(agent, f"stream attempt {attempt + 1}", exc)
+
+    for model_id in candidates:
+        for attempt in (0, 1):
+            try:
+                if attempt:
+                    time.sleep(_RETRY_BACKOFF_SECONDS)
+                model = genai.GenerativeModel(model_id)
+                response = model.generate_content(prompt, stream=True)
+                chunks = []
+                emitter = _emitter_for_run()
+                for chunk in response:
+                    delta = getattr(chunk, "text", None) or ""
+                    if not delta:
+                        continue
+                    chunks.append(delta)
+                    if emitter is not None:
+                        # llm.delta rides the same thread-safe emit path the
+                        # agent wrappers use; native deltas never leak base64.
+                        emitter.llm_delta(agent, delta[:_MAX_CHUNK_CHARS])
+                return "".join(chunks)
+            except Exception as exc:
+                last_error = exc
+                err_str = str(exc).lower()
+                is_quota_or_not_found = (
+                    "429" in err_str
+                    or "resourceexhausted" in type(exc).__name__.lower()
+                    or "quota" in err_str
+                    or "404" in err_str
+                    or "not found" in err_str
+                )
+                if is_quota_or_not_found:
+                    _warn(agent, f"model {model_id} rate-limited/unavailable, cascading to next candidate", exc)
+                    break
+                _warn(agent, f"{model_id} stream attempt {attempt + 1}", exc)
+
     if last_error is not None:
-        logger.warning("Gemini stream terminally failed for %s; deterministic fallback applies.", agent)
+        logger.warning(
+            "Gemini stream terminally failed for %s across models %s; deterministic fallback applies.",
+            agent,
+            candidates,
+        )
         emitter = _emitter_for_run()
         if emitter is not None:
             emitter.log_line("warn", f"Gemini failed for {agent}; deterministic fallback applied.")

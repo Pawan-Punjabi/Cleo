@@ -45,14 +45,11 @@ html, body { width:100%; height:100%; overflow:hidden; background:#000; }
 .ratio-a4 .marquee { height:4.6%; font-size: calc(1.6vmin * var(--type-scale, 1)); padding-left:2vmin; }
 .ratio-a4 .marquee-top { top:0; } .ratio-a4 .marquee-bottom { bottom:0; }
 
-/* --- starburst + price block --- */
+/* --- starburst (the was/now price is the [data-price] layer, below) --- */
 .decor-burst { z-index:4; display:grid; place-items:center; background:var(--accent);
   filter:drop-shadow(0 1vmin 2vmin rgba(0,0,0,.45));
   clip-path:polygon(50% 0%,58% 18%,75% 9%,72% 28%,93% 27%,78% 42%,98% 52%,78% 60%,90% 79%,69% 74%,64% 95%,50% 80%,36% 95%,31% 74%,10% 79%,22% 60%,2% 52%,22% 42%,7% 27%,28% 28%,25% 9%,42% 18%); }
 .decor-burst span { font-family:var(--display); font-weight:900; color:var(--accent-ink); line-height:1; }
-.decor-price { z-index:5; display:flex; flex-direction:column; align-items:center; font-family:var(--mono); }
-.decor-price s { opacity:.65; font-size: calc(2vmin * var(--type-scale, 1)); }
-.decor-price b { color:var(--text); font-size: calc(5vmin * var(--type-scale, 1)); line-height:1; }
 
 /* --- product composite stack --- */
 .slot-product { z-index:3; }
@@ -90,7 +87,6 @@ html, body { width:100%; height:100%; overflow:hidden; background:#000; }
 .ratio-1-1 .decor-burst { right:4%; top:22%; width:34%; height:34%; }
 .ratio-1-1 .decor-burst span { font-size: calc(16vmin * var(--type-scale, 1)); }
 .ratio-1-1 .slot-badge { right:14%; top:50%; }
-.ratio-1-1 .decor-price { right:6%; top:60%; }
 .ratio-1-1 .slot-subtext { left:6%; top:75.5%; width:88%; font-size:calc(2.2vmin * var(--type-scale, 1)); }
 .ratio-1-1 .slot-cta { left:6%; top:82%; width:88%; font-size: calc(2.5vmin * var(--type-scale, 1)); }
 .ratio-1-1 .slot-disclaimer { left:6%; top:91.5%; width:88%; font-size: calc(1.2vmin * var(--type-scale, 1)); }
@@ -104,7 +100,6 @@ html, body { width:100%; height:100%; overflow:hidden; background:#000; }
 .ratio-9-16 .decor-burst { right:3%; top:26%; width:32%; height:20%; }
 .ratio-9-16 .decor-burst span { font-size: calc(11vmin * var(--type-scale, 1)); }
 .ratio-9-16 .slot-badge { right:11%; top:39.5%; }
-.ratio-9-16 .decor-price { right:5%; top:47%; }
 .ratio-9-16 .slot-subtext { left:8%; top:60%; width:84%; font-size:calc(2.1vmin * var(--type-scale, 1)); }
 .ratio-9-16 .slot-cta { left:8%; top:68.5%; width:84%; font-size: calc(2.2vmin * var(--type-scale, 1)); }
 .ratio-9-16 .slot-disclaimer { left:8%; top:76.5%; width:84%; font-size: calc(1.15vmin * var(--type-scale, 1)); }
@@ -118,7 +113,6 @@ html, body { width:100%; height:100%; overflow:hidden; background:#000; }
 .ratio-16-9 .decor-burst { right:3%; top:13%; width:26%; height:38%; }
 .ratio-16-9 .decor-burst span { font-size: calc(16vmin * var(--type-scale, 1)); }
 .ratio-16-9 .slot-badge { right:27%; top:40%; }
-.ratio-16-9 .decor-price { right:5%; top:58%; }
 .ratio-16-9 .slot-subtext { left:5%; top:52%; width:46%; font-size:calc(1.9vmin * var(--type-scale, 1)); text-align:left; }
 .ratio-16-9 .slot-cta { left:5%; top:70%; width:44%; font-size: calc(2.1vmin * var(--type-scale, 1)); }
 .ratio-16-9 .slot-disclaimer { left:5%; top:83%; width:46%; font-size: calc(1.2vmin * var(--type-scale, 1)); text-align:left; }
@@ -132,10 +126,27 @@ html, body { width:100%; height:100%; overflow:hidden; background:#000; }
 .ratio-a4 .decor-burst { right:5%; top:22%; width:34%; height:24%; }
 .ratio-a4 .decor-burst span { font-size: calc(12vmin * var(--type-scale, 1)); }
 .ratio-a4 .slot-badge { right:13%; top:43%; }
-.ratio-a4 .decor-price { right:8%; top:50%; }
 .ratio-a4 .slot-subtext { left:7%; top:66%; width:86%; font-size:calc(2.3vmin * var(--type-scale, 1)); }
 .ratio-a4 .slot-cta { left:7%; top:73%; width:86%; font-size: calc(2.5vmin * var(--type-scale, 1)); }
 .ratio-a4 .slot-disclaimer { left:7%; top:91%; width:86%; font-size: calc(1.3vmin * var(--type-scale, 1)); }
+
+/* --- decorative was/now price pair (EP-16; NOT a slot — ARCH §3.3) ---------
+   Injected content vars --price-was / --price-now (quoted strings, the
+   --disclaimer-text channel, DESIGN §1.3); unset → both pseudos render "" and
+   the layer disappears. Anchored in the badge/starburst cluster and kept clear
+   of the 9:16 right rail (DESIGN §3.2), never a [data-slot]. Soft register;
+   digits in mono, sale price in --accent. */
+.poster [data-price] { position:absolute; z-index:6; display:flex; align-items:baseline;
+  gap:1.3vmin; max-inline-size:46%; white-space:nowrap; pointer-events:none;
+  font-family:var(--mono); line-height:1; }
+[data-price] .price-was::before { content:var(--price-was, ""); text-decoration:line-through;
+  font-weight:700; font-size:calc(2.8vmin * var(--type-scale, 1)); opacity:.65; }
+[data-price] .price-now::before { content:var(--price-now, ""); font-weight:700;
+  font-size:calc(5.4vmin * var(--type-scale, 1)); color:var(--accent); }
+.ratio-1-1  [data-price] { right:6%; top:58%; }
+.ratio-9-16 [data-price] { left:8%; top:54.5%; }
+.ratio-16-9 [data-price] { left:5%; top:58%; }
+.ratio-a4   [data-price] { right:8%; top:50%; }
 
 /* ============================================================================
    DESIGN-DECISION KNOB LAYER — ARCHITECTURE-render-v2.md §8.4
@@ -234,3 +245,81 @@ body.media-multi .slot-product .product-companion::after { content:""; position:
 body.shape-tall .slot-product .product-cutout { padding:0 15%; }
 body.shape-wide .slot-product .product-cutout { padding:13% 0; }
 
+/* ============================================================================
+   EP-17 STAGED-SCENE LAYER — decorative non-slot background art (REQ-17.1)
+   Off by default: `.bg-art` is display:none and every other rule below is
+   gated on a `body.scene-*` class the renderer injects. With no scene factor
+   the base design paints exactly as authored (pixel-verified). Scene art is
+   never a slot / slot.type / canvas_layouts entry.
+
+   Renderer contract (backend/app/render):
+     body.scene-<family>          family in studio|kitchen|nature|desk|festive
+     --scene-image:url(data:...)  plate data-URI from templates/_scene-plates
+     --scene-light-angle: <deg>   key-light azimuth: 0 = above, 90 = right,
+                                  180 = below, 270 = left (clockwise from top)
+     --scene-reflection: <0..1>   floor-reflection opacity
+   ========================================================================== */
+.bg-art { position:absolute; inset:0; z-index:0; pointer-events:none; display:none;
+  background-image:
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--bg-1) 62%, transparent) 0%,
+      color-mix(in srgb, var(--bg-3) 34%, transparent) 100%),
+    var(--scene-image, none);
+  background-repeat:no-repeat, no-repeat;
+  background-size:100% 100%, cover;
+  background-position:0 0, 50% 50%; }
+
+body.scene-studio .bg-art,
+body.scene-kitchen .bg-art,
+body.scene-nature .bg-art,
+body.scene-desk .bg-art,
+body.scene-festive .bg-art { display:block; }
+
+/* floor reflection: a flipped, masked copy of the exact cutout below the slot */
+body.scene-studio .slot-product::after,
+body.scene-kitchen .slot-product::after,
+body.scene-nature .slot-product::after,
+body.scene-desk .slot-product::after,
+body.scene-festive .slot-product::after {
+  content:""; position:absolute; left:0; right:0; top:99%; height:72%; z-index:1;
+  pointer-events:none;
+  background-image:var(--product-image); background-repeat:no-repeat;
+  background-size:contain; background-position:center top;
+  transform:scaleY(-1);
+  opacity:var(--scene-reflection, .22);
+  filter:blur(.12vmin);
+  -webkit-mask-image:linear-gradient(to top, #000 0%, rgba(0,0,0,.5) 30%, transparent 72%);
+  mask-image:linear-gradient(to top, #000 0%, rgba(0,0,0,.5) 30%, transparent 72%); }
+
+/* matched one-direction light: the shadow falls along the light ray, so its
+   offset is (-sin, cos) of the azimuth; the lit edge and the grade start on
+   the source side, i.e. gradient angle = azimuth + 180deg. */
+body.scene-studio .slot-product .product-ground,
+body.scene-kitchen .slot-product .product-ground,
+body.scene-nature .slot-product .product-ground,
+body.scene-desk .slot-product .product-ground,
+body.scene-festive .slot-product .product-ground {
+  transform:translateX(-50%)
+    translateX(calc(sin(var(--scene-light-angle, 315deg)) * -1.1vmin))
+    translateY(calc(cos(var(--scene-light-angle, 315deg)) * .45vmin)); }
+
+body.scene-studio .slot-product .product-grade,
+body.scene-kitchen .slot-product .product-grade,
+body.scene-nature .slot-product .product-grade,
+body.scene-desk .slot-product .product-grade,
+body.scene-festive .slot-product .product-grade {
+  background:linear-gradient(calc(var(--scene-light-angle, 315deg) + 180deg),
+    rgba(255,255,255,.24) 0%, transparent 42%, var(--bg-2) 128%); }
+
+/* rim light on the lit side, masked to the exact cutout shape */
+body.scene-studio .slot-product::before,
+body.scene-kitchen .slot-product::before,
+body.scene-nature .slot-product::before,
+body.scene-desk .slot-product::before,
+body.scene-festive .slot-product::before {
+  content:""; position:absolute; inset:0; z-index:3; pointer-events:none;
+  background:linear-gradient(calc(var(--scene-light-angle, 315deg) + 180deg),
+    rgba(255,255,255,.45) 0%, transparent 22%);
+  -webkit-mask:var(--product-image) no-repeat center / contain;
+  mask:var(--product-image) no-repeat center / contain;
+  opacity:.5; mix-blend-mode:screen; }

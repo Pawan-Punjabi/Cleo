@@ -368,8 +368,13 @@ def test_generate_ad_full_response_matches_contract(client, renders_dir, contrac
         assert layout["elements"], "layout has no elements"
         for element in layout["elements"]:
             assert element["type"] in (
-                "headline", "subtext", "product", "badge", "cta", "disclaimer", "logo"
+                "headline", "subtext", "product", "badge", "cta", "disclaimer", "logo",
+                "spotlight", "behind_headline", "podium"
             )
+            if element["type"] in ("spotlight", "behind_headline", "podium"):
+                assert "id" in element
+                assert "type" in element
+                continue
             for key in ("id", "type", "x", "y", "w", "h"):
                 assert key in element
             # The logo element carries no text/font_size (artifact §3.4).

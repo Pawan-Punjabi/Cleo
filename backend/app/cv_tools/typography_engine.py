@@ -181,6 +181,7 @@ def draw_block(
     line_height: float = 1.2,
     color=None,
     min_size: int = 10,
+    shadow: bool = False,
 ) -> int:
     """Render one text element with wrap + relaxation; returns size used.
 
@@ -210,6 +211,21 @@ def draw_block(
     for line in block["lines"]:
         if cursor_y + step > y + eff_height + step:
             break
+        if shadow:
+            # Multi-offset soft drop shadow for maximum crispness and depth over photographic backdrops
+            is_light_text = True
+            if isinstance(color, str) and color.startswith("#"):
+                try:
+                    c_clean = color.lstrip("#")
+                    if len(c_clean) == 3:
+                        c_clean = "".join(c * 2 for c in c_clean)
+                    c_rgb = tuple(int(c_clean[i:i+2], 16) for i in (0, 2, 4))
+                    is_light_text = sum(c_rgb) / 3 > 120
+                except Exception:
+                    is_light_text = True
+            shadow_fill = (0, 0, 0, 190) if is_light_text else (255, 255, 255, 140)
+            for dx, dy in [(1, 2), (2, 2), (0, 2)]:
+                draw.text((x + dx, cursor_y + dy), line, fill=shadow_fill, font=font)
         draw.text((x, cursor_y), line, fill=color, font=font)
         cursor_y += step
     return block["font_size"]

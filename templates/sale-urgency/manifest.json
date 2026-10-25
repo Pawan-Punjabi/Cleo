@@ -5,7 +5,7 @@
   "slots": [
     { "id": "headline", "type": "headline", "x": 0.06, "y": 0.095, "w": 0.88, "h": 0.16, "align": "center" },
     { "id": "subtext", "type": "subtext", "x": 0.06, "y": 0.755, "w": 0.88, "h": 0.06, "align": "center" },
-    { "id": "badge", "type": "badge", "x": 0.60, "y": 0.482, "w": 0.26, "h": 0.06, "align": "right" },
+    { "id": "badge", "type": "badge", "x": 0.46, "y": 0.482, "w": 0.40, "h": 0.06, "align": "right" },
     { "id": "cta", "type": "cta", "x": 0.06, "y": 0.82, "w": 0.88, "h": 0.07, "align": "center" },
     { "id": "product", "type": "product", "x": 0.05, "y": 0.24, "w": 0.44, "h": 0.48, "align": "left" },
     { "id": "disclaimer", "type": "disclaimer", "x": 0.06, "y": 0.915, "w": 0.88, "h": 0.03, "align": "center" },

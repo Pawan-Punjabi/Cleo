@@ -302,7 +302,9 @@ def test_ep10_01_oversized_first_image_skipped_not_fatal(fake_http, fake_segment
     )
     assert resp.status_code == 200, resp.text
     raw_url = resp.json()["raw_image_urls"][0]
-    saved = Image.open(Path(raw_url.lstrip("/")))
+    # Raw files land in the backend's UPLOAD_DIR; resolve via the routes
+    # module so this assertion holds no matter which CWD pytest runs from.
+    saved = Image.open(Path(routes.UPLOAD_DIR, Path(raw_url).name))
     assert saved.size == (96, 96), "the valid second candidate was not the one saved"
     assert Path(resp.json()["clean_image_paths"][0]).is_file()
 

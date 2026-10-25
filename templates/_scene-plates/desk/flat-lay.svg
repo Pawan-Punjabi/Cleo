@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1600" viewBox="0 0 1600 1600">
+  <defs>
+    <linearGradient id="wood" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a9743f"/><stop offset="1" stop-color="#81552b"/>
+    </linearGradient>
+    <radialGradient id="lamp" cx="30%" cy="22%" r="76%">
+      <stop offset="0" stop-color="#fff4d6" stop-opacity=".55"/><stop offset="1" stop-color="#fff4d6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="corner" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#3f2a14" stop-opacity=".3"/><stop offset="1" stop-color="#3f2a14" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="1600" fill="url(#wood)"/>
+  <g stroke="#6f4722" stroke-width="6" opacity=".55">
+    <path d="M0 260h1600M0 540h1600M0 820h1600M0 1100h1600M0 1380h1600"/>
+  </g>
+  <g stroke="#c08a52" stroke-width="2" opacity=".3">
+    <path d="M300 0v1600M700 0v1600M1100 0v1600M1450 0v1600"/>
+  </g>
+  <g transform="rotate(10 1180 380)">
+    <rect x="900" y="220" width="520" height="360" rx="18" fill="#f2ead9"/>
+    <rect x="928" y="248" width="464" height="304" rx="10" fill="#faf5ea"/>
+    <g stroke="#b9ab92" stroke-width="4" opacity=".55"><path d="M970 330h380M970 380h380M970 430h280"/></g>
+  </g>
+  <g transform="rotate(-28 420 1200)">
+    <rect x="250" y="1186" width="300" height="30" rx="15" fill="#3b4653"/>
+    <path d="M550 1186l64 15-64 15z" fill="#c8a86a"/>
+  </g>
+  <ellipse cx="1380" cy="1300" rx="320" ry="260" fill="url(#corner)"/>
+  <rect width="1600" height="1600" fill="url(#lamp)"/>
+</svg>

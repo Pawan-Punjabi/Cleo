@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1600" viewBox="0 0 1600 1600">
+  <defs>
+    <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#efe7dc"/><stop offset="1" stop-color="#ded2c1"/>
+    </linearGradient>
+    <linearGradient id="desk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a9743f"/><stop offset="1" stop-color="#7d5228"/>
+    </linearGradient>
+    <radialGradient id="lamp" cx="18%" cy="10%" r="52%">
+      <stop offset="0" stop-color="#fff4d6" stop-opacity=".7"/><stop offset="1" stop-color="#fff4d6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="contact" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#3f2a14" stop-opacity=".32"/><stop offset="1" stop-color="#3f2a14" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="1600" fill="url(#wall)"/>
+  <rect y="1060" width="1600" height="540" fill="url(#desk)"/>
+  <rect y="1048" width="1600" height="14" fill="#c08a52"/>
+  <ellipse cx="800" cy="1072" rx="430" ry="60" fill="url(#contact)"/>
+  <g transform="rotate(-8 1270 1120)">
+    <rect x="1080" y="1080" width="420" height="300" rx="14" fill="#f2ead9"/>
+    <rect x="1104" y="1104" width="372" height="252" rx="8" fill="#faf5ea"/>
+    <g stroke="#b9ab92" stroke-width="4" opacity=".55"><path d="M1140 1170h300M1140 1210h300M1140 1250h220"/></g>
+  </g>
+  <g transform="rotate(24 640 1150)">
+    <rect x="560" y="1136" width="230" height="26" rx="13" fill="#3b4653"/>
+    <path d="M790 1136l54 13-54 13z" fill="#c8a86a"/>
+  </g>
+  <rect width="1600" height="1600" fill="url(#lamp)"/>
+</svg>

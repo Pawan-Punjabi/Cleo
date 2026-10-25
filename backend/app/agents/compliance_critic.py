@@ -14,6 +14,7 @@ from app.agents.state import AdEngineState, NEUTRAL_OVERRIDES
 from app.cv_tools.wcag_contrast import audit_text_on_gradient
 from app.cv_tools.collision_math import calculate_text_density, check_platform_safe_zones
 from app.cv_tools.saliency_sim import simulate_visual_saliency
+from app.cv_tools.squint_gate import run_squint_gate
 
 # D-9: NEUTRAL_OVERRIDES is single-sourced in app.agents.state.
 
@@ -96,6 +97,25 @@ def run_compliance_critic_agent(state: AdEngineState) -> AdEngineState:
     gaze_dir = prod_bbox.get("gaze_direction", "center") if prod_bbox else "center"
     saliency_audit = simulate_visual_saliency(elements_1_1, prod_bbox or {}, gaze_dir, w_1_1, h_1_1)
 
+    # 5. Thumbnail "squint gate" (EP-18 REQ-18.1). Deterministic raster proxy
+    #    over the composed 1:1 PNG already in state; advisory sub-score, never
+    #    changes the approval formula (feasibility S1/S3). The dominant element
+    #    is the product for product-hero, otherwise the headline (AC1/AC6).
+    squint_dominant = "product" if variant_spec.get("template_slug") == "product-hero" else "headline"
+    squint_region_el = next(
+        (el for el in elements_1_1 if el.get("type") == squint_dominant), None
+    )
+    if squint_region_el is None:
+        squint_audit = {"skipped": True, "reason": "dominant_element_absent", "dominant": squint_dominant}
+    else:
+        squint_audit = run_squint_gate(
+            (state.get("rendered_images") or {}).get("1:1"),
+            squint_dominant,
+            (squint_region_el.get("x", 0), squint_region_el.get("y", 0),
+             squint_region_el.get("w", 0), squint_region_el.get("h", 0)),
+            (w_1_1, h_1_1),
+        )
+
     wcag_score = 1.0 if wcag_audit["passes_wcag_aa"] else 0.5
     density_score = 1.0 if density_audit["passes_20pct_rule"] else 0.6
     safe_zone_score = 1.0 if safe_zone_audit["passes_safe_zones"] else 0.7
@@ -151,6 +171,17 @@ def run_compliance_critic_agent(state: AdEngineState) -> AdEngineState:
                         overrides["clamp_right_rail"] = True
                         applied.append("clamp_right_rail=True (right-rail safe-zone fix)")
 
+        # EP-18 REQ-18.1 AC3: a *clearly* illegible copy-dominant thumbnail is
+        # repaired through the existing actuator channel. Product-dominant and
+        # borderline readings are report-only (AC6 / feasibility S1).
+        # Never fight the density rule: only enlarge type when density passed.
+        if squint_audit.get("needs_actuation") and density_audit.get("passes_20pct_rule"):
+            current_scale = float(overrides.get("headline_font_scale", 1.0) or 1.0)
+            new_scale = round(min(1.6, current_scale * 1.2), 2)
+            if new_scale > current_scale:
+                overrides["headline_font_scale"] = new_scale
+                applied.append(f"headline_font_scale={new_scale} (squint legibility fix)")
+
         variant_spec["layout_overrides"] = overrides
 
         msg = (
@@ -198,6 +229,7 @@ def run_compliance_critic_agent(state: AdEngineState) -> AdEngineState:
         "text_density_audit": density_audit,
         "safe_zone_audit": safe_zone_audit,
         "saliency_eye_tracking": saliency_audit,
+        "squint_audit": squint_audit,
         "iteration_count": current_iter,
         "layout_overrides_applied": dict(variant_spec.get("layout_overrides") or NEUTRAL_OVERRIDES),
     }

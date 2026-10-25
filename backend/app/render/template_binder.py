@@ -11,6 +11,7 @@ single-sourced and are never forked.
 from __future__ import annotations
 
 from app.canva_engine.layout_adapter import (
+    _apply_disclaimer_override,
     _apply_layout_overrides,
     _place_logo,
     _stamp_brand_kit,
@@ -102,10 +103,13 @@ def build_layout(
     brand_kit: dict | None = None,
     product_bbox: dict | None = None,
     design_knobs: dict | None = None,
+    disclaimer_text: str | None = None,
+    require_logo: bool = False,
 ) -> dict:
     """Full layout dict for the HTML path, reusing layout_adapter's post-steps.
 
-    Order (ARCH §5.3): build → layout_overrides → brand stamp → logo last.
+    Order (ARCH §5.3): build → layout_overrides → brand stamp → logo last →
+    EP-15 per-campaign disclaimer override.
     """
     canvas_w, canvas_h = get_aspect_ratio_dimensions(ratio)
     gradient = variant_spec.get("bg_gradient") or ["#0f172a", "#1e293b"]
@@ -122,5 +126,6 @@ def build_layout(
     layout = _apply_layout_overrides(layout, variant_spec, ratio)
     if brand_kit:
         _stamp_brand_kit(layout, brand_kit)
-        _place_logo(layout, brand_kit, ratio)
+        _place_logo(layout, brand_kit, ratio, required=require_logo)
+    _apply_disclaimer_override(layout, disclaimer_text)
     return layout

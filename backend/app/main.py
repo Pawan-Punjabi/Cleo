@@ -81,6 +81,68 @@ def read_root():
         "docs_url": "/docs"
     }
 
+
+@app.get("/system/google-flow/status")
+@app.get("/api/google-flow/status", include_in_schema=False)
+def google_flow_status():
+    """System health check for Google Flow Chromium persistent profile."""
+    try:
+        from app.llm.google_flow import (
+            get_profile_dir,
+            is_flow_profile_initialized,
+            is_login_in_progress,
+            get_last_login_error,
+        )
+        p = get_profile_dir()
+        is_init = is_flow_profile_initialized()
+        in_prog = is_login_in_progress()
+        err = get_last_login_error()
+        return {
+            "status": "success",
+            "initialized": is_init,
+            "in_progress": in_prog,
+            "error": err,
+            "profile_dir": str(p),
+            "message": "Ready & Connected" if is_init else ("Sign-in browser open..." if in_prog else (err or "Google Login Required")),
+        }
+    except Exception as e:
+        return {
+            "status": "error",
+            "initialized": False,
+            "in_progress": False,
+            "error": str(e),
+            "message": str(e),
+        }
+
+
+@app.post("/system/google-flow/connect")
+@app.post("/api/google-flow/connect", include_in_schema=False)
+def google_flow_connect():
+    """Triggers 1-click visible browser login for Google Flow with auto-detection."""
+    try:
+        from app.llm.google_flow import launch_interactive_login, is_login_in_progress
+        if is_login_in_progress():
+            return {"status": "in_progress", "message": "Login window is already open."}
+        launched = launch_interactive_login()
+        return {
+            "status": "started" if launched else "already_running",
+            "message": "Browser opened. Please sign in to Google Flow; the window will automatically close when complete."
+        }
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+@app.post("/system/google-flow/cancel")
+@app.post("/api/google-flow/cancel", include_in_schema=False)
+def google_flow_cancel():
+    """Cancels active Google Flow login window."""
+    try:
+        from app.llm.google_flow import cancel_login
+        cancel_login()
+        return {"status": "cancelled", "message": "Login cancelled."}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("app.main:app", host="0.0.0.0", port=8000, reload=True)

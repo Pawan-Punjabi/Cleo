@@ -95,6 +95,18 @@ _ICON_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 _FONT_RE = re.compile(r'url\(\s*["\']?([^"\')]+\.ttf)["\']?\s*\)')
 _LINK_RE = re.compile(r'<link[^>]*href=["\']style\.css["\'][^>]*>', re.IGNORECASE)
 _BODY_RE = re.compile(r'<body([^>]*)>', re.IGNORECASE)
+# Template comments legitimately mention the literal string "<body>" (e.g. the
+# design-knob layer notes "the renderer writes the plan onto <body>"). Those
+# must never be mistaken for the real document body when injecting the ratio
+# class, so the match is taken against a comment-masked copy of the document.
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+
+
+def _mask_comments(text: str) -> str:
+    """Blank out HTML/CSS comment bodies, preserving every character offset."""
+    text = _HTML_COMMENT_RE.sub(lambda m: " " * len(m.group(0)), text)
+    return _CSS_COMMENT_RE.sub(lambda m: " " * len(m.group(0)), text)
 
 
 def _hex_to_rgb(hex_str: str) -> tuple[int, int, int]:
@@ -132,6 +144,12 @@ def _image_data_uri(src) -> str | None:
         mime = _ICON_MIME.get(path.suffix.lower(), "image/png")
         return f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
     return None
+
+
+def _css_string(value) -> str:
+    """Escape a content string for safe interpolation into a CSS ``"…"`` value."""
+    text = str(value if value is not None else "")
+    return text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").replace("\r", " ")
 
 
 def _font_mode() -> str:
@@ -235,7 +253,37 @@ def _plan_from_knobs(design_knobs: dict | None) -> dict | None:
         "ground": design_knobs.get("ground"),
         "media_class": design_knobs.get("media_class"),
         "shape_class": design_knobs.get("shape_class"),
+        "scene": design_knobs.get("scene"),
     }
+
+
+# EP-17: the curated scene-plate library lives beside the template folders
+# (``templates/_scene-plates``) so Pixel can author it without touching code.
+_SCENE_PLATE_DIRNAME = "_scene-plates"
+
+
+def _scene_plate_uri(template, scene: dict | None) -> str | None:
+    """Data-URI for ``scene``'s plate, or ``None`` when no plate is authored.
+
+    A missing plate is the documented degradation path (REQ-17.1 AC5): the
+    caller then emits no scene class/var and the render is today's grounded
+    cut-out. Framing picks ``<family>-<framing>.png`` first, then the
+    framing-agnostic ``<family>.png``.
+    """
+    if not scene or not scene.get("family"):
+        return None
+    directory = Path(getattr(template, "directory", "") or "")
+    plate_dir = directory.parent / _SCENE_PLATE_DIRNAME
+    family = str(scene["family"])
+    framing = str(scene.get("framing") or "")
+    candidates = []
+    if framing:
+        candidates.append(plate_dir / f"{family}-{framing}.png")
+    candidates.append(plate_dir / f"{family}.png")
+    for path in candidates:
+        if path.is_file():
+            return _image_data_uri(path)
+    return None
 
 
 def compose_html(
@@ -265,12 +313,44 @@ def compose_html(
 
     tokens = _tokens_from_layout(layout)
     plan = _plan_from_knobs(design_knobs)
+
+    # EP-17: stage the product only when a scene factor resolved AND its plate
+    # exists. ``None`` here means the run keeps today's render exactly.
+    scene = (plan or {}).get("scene") or None
+    scene_uri = _scene_plate_uri(template, scene) if scene else None
+    if scene_uri is None and layout.get("background_image"):
+        bg_val = layout.get("background_image")
+        if isinstance(bg_val, Image.Image):
+            buf = io.BytesIO()
+            bg_val.save(buf, format="PNG")
+            scene_uri = f"data:image/png;base64,{base64.b64encode(buf.getvalue()).decode()}"
+        elif isinstance(bg_val, str) and os.path.isfile(bg_val):
+            scene_uri = _image_data_uri(bg_val)
+
+    if scene is not None and scene_uri is None:
+        logger.warning(
+            "Scene plate missing for %s/%s; rendering the grounded cut-out",
+            scene.get("family"), scene.get("framing"),
+        )
+        scene = None
+    if scene is None and plan is not None:
+        plan = {**plan, "scene": None}
+
     classes, declarations = body_hooks(plan or {}, ratio_class=ratio_class)
     class_attr = " ".join(classes)
 
     product_uri = _image_data_uri((product_images or [None])[0]) if product_images else None
     logo_uri = _image_data_uri(logo_path)
     overrides = (variant_spec or {}).get("layout_overrides")
+
+    # EP-16 (OQ-3): the was/now pair rides the existing injected custom-property
+    # channel (the ``--disclaimer-text`` precedent) — frozen interface names
+    # consumed by Frontline: --price-now, --price-was, --price-claim. Only
+    # emitted when the value is present, so a run without EP-16 inputs is
+    # unchanged.
+    price_now = (variant_spec or {}).get("price_now")
+    price_was = (variant_spec or {}).get("price_was")
+    price_claim = (variant_spec or {}).get("discount_tag")
 
     token_css = (
         f":root, body, .poster {{"
@@ -279,8 +359,12 @@ def compose_html(
         f"--accent-ink:{tokens['accent_ink']};"
         f'--disclaimer-text:"{tokens["disclaimer"]}";'
         f"--canvas-w:{canvas_w};--canvas-h:{canvas_h};"
+        + (f'--price-now:"{_css_string(price_now)}";' if price_now else "")
+        + (f'--price-was:"{_css_string(price_was)}";' if price_was else "")
+        + (f'--price-claim:"{_css_string(price_claim)}";' if price_claim else "")
         + (f'--product-image:url("{product_uri}");' if product_uri else "")
         + (f'--logo-image:url("{logo_uri}");' if logo_uri else "")
+        + (f'--scene-image:url("{scene_uri}");' if scene_uri else "")
         + "}"
         + (f"body{{{declarations}}}" if declarations else "")
     )
@@ -298,13 +382,16 @@ def compose_html(
         html = html.replace("</head>", style_block + "</head>", 1)
 
     # Compose the body class list (replace whatever the template authored).
-    def _body_sub(match: re.Match) -> str:
-        attrs = match.group(1)
+    # Match the real <body> only: comment bodies are masked so a literal
+    # "<body>" inside an authoring note is never rewritten (see _mask_comments).
+    def _body_sub(attrs: str) -> str:
         attrs = re.sub(r'\s*class\s*=\s*"[^"]*"', "", attrs)
         attrs = re.sub(r"\s*class\s*=\s*'[^']*'", "", attrs)
         return f'<body class="{class_attr}"{attrs}>'
 
-    html = _BODY_RE.sub(_body_sub, html, count=1)
+    match = _BODY_RE.search(_mask_comments(html))
+    if match:
+        html = html[:match.start()] + _body_sub(match.group(1)) + html[match.end():]
 
     # --- slot fill payload ---
     payload: list[dict] = []

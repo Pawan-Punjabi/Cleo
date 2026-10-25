@@ -31,9 +31,10 @@ def test_actuator_injects_concrete_overrides(client, renders_dir):
     assert overrides["enforce_text_color_hex"].startswith("#")
     # The audit-recommended foreground got enforced AND replaced in the spec.
     assert body["variant_a_spec"]["text_color"] == overrides["enforce_text_color_hex"]
-    # Neutral fields stay at documented defaults.
+    # Neutral fields stay at documented defaults. headline_font_scale may also
+    # carry the EP-18 squint legibility bump (1.2) on a flat/low-detail render.
     assert overrides["clamp_right_rail"] is False
-    assert overrides["headline_font_scale"] in (1.0, 0.85)
+    assert overrides["headline_font_scale"] in (1.0, 0.85, 1.2)
 
     # The actuator message names the concrete delta.
     assert any("enforce_text_color_hex" in log for log in body["self_correction_logs"])

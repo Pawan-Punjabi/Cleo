@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1600" viewBox="0 0 1600 1600">
+  <defs>
+    <linearGradient id="moss" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7d975f"/><stop offset="1" stop-color="#5d7747"/>
+    </linearGradient>
+    <radialGradient id="light" cx="50%" cy="20%" r="80%">
+      <stop offset="0" stop-color="#f2f6df" stop-opacity=".55"/><stop offset="1" stop-color="#f2f6df" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="corner" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#33461f" stop-opacity=".35"/><stop offset="1" stop-color="#33461f" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="1600" fill="url(#moss)"/>
+  <g fill="#6b8650" opacity=".55">
+    <circle cx="240" cy="300" r="90"/><circle cx="330" cy="230" r="60"/><circle cx="180" cy="420" r="70"/>
+    <circle cx="1330" cy="1260" r="110"/><circle cx="1440" cy="1160" r="70"/>
+  </g>
+  <ellipse cx="220" cy="1360" rx="360" ry="280" fill="url(#corner)"/>
+  <ellipse cx="1400" cy="240" rx="380" ry="300" fill="url(#corner)"/>
+  <g fill="#557041" opacity=".7">
+    <path d="M1180 260c70-54 150-56 220-14-80 34-150 40-220 14z"/>
+    <path d="M1220 330c60-40 128-38 186-2-66 28-126 30-186 2z"/>
+    <path d="M360 1240c-70-54-150-56-220-14 80 34 150 40 220 14z"/>
+  </g>
+  <g fill="#cfd9a8" opacity=".5">
+    <circle cx="520" cy="1080" r="8"/><circle cx="620" cy="1180" r="6"/><circle cx="1120" cy="560" r="7"/>
+    <circle cx="980" cy="700" r="5"/><circle cx="1320" cy="900" r="6"/>
+  </g>
+  <rect width="1600" height="1600" fill="url(#light)"/>
+</svg>

@@ -6,9 +6,33 @@ import shutil
 import time
 import uuid
 from fastapi import APIRouter, File, UploadFile, Form, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app.cv_tools.segmentation import remove_background_and_segment
+def remove_background_and_segment(raw_path):
+    """Visual reference ingest without background removal.
+    The uploaded image is strictly used as visual reference for the model.
+    """
+    from PIL import Image
+    if isinstance(raw_path, str):
+        img = Image.open(raw_path).convert("RGBA")
+    elif hasattr(raw_path, "convert"):
+        img = raw_path.convert("RGBA")
+    else:
+        import io
+        img = Image.open(io.BytesIO(raw_path)).convert("RGBA")
+    bbox = {
+        "x": 0,
+        "y": 0,
+        "w": img.width,
+        "h": img.height,
+        "relative_x": 0.0,
+        "relative_y": 0.0,
+        "relative_w": 1.0,
+        "relative_h": 1.0,
+        "gaze_direction": "center",
+        "canvas_size": {"width": img.width, "height": img.height},
+    }
+    return img, bbox
 from app.cv_tools.color_palette import extract_color_palette, apply_brand_palette
 from app.cv_tools.wcag_contrast import audit_text_readability
 from app.agents.orchestrator import build_ad_engine_graph
@@ -60,6 +84,28 @@ class AdGenerationRequest(BaseModel):
     active_variant: str = "A"
     # REQ-9.1: Brand Kit Vault id; empty means unbranded (no lookup).
     brand_id: str = ""
+    # EP-16 (REQ-15.1/15.2/15.4): optional offer/price signals for the badge
+    # engine. Additive and optional; absent → today's per-angle discount_tag.
+    campaign_goal: str = ""
+    discount_percent: float | None = None
+    price_text: str = ""
+    price_was: str = ""
+    price_now: str = ""
+    region: str = ""
+    locale: str = ""
+    staging_archetype: str = "auto"
+    # Prompt Architect: AI Image Generation toggle, model selection & custom prompt override
+    use_ai_image: bool = True
+    image_prompt: str = ""
+    image_model: str = "google/flow"
+    # Creative Director Sidebar Controls
+    poster_type: str = ""
+    design_style: str = ""
+    color_theme: str = ""
+    custom_hex: str = ""
+    copy_layout: str = ""
+    mood_tags: list[str] = []
+    aspect_ratio: str = ""
 
 
 def _load_brand_kit_or_404(brand_id: str) -> dict | None:
@@ -106,7 +152,7 @@ async def ingest_product(
     upload_list = []
     if files:
         upload_list.extend(files)
-    if file and file not in upload_list:
+    elif file:
         upload_list.append(file)
     if not upload_list:
         raise HTTPException(status_code=400, detail="At least one product image is required.")
@@ -213,8 +259,13 @@ async def generate_ad(req: AdGenerationRequest):
         "clean_image_path": clean_paths[0] if clean_paths else None,
         "raw_image_paths": raw_paths,
         "clean_image_paths": clean_paths,
-        "palette_data": req.palette_data,
-        "product_bbox": req.product_bbox,
+        "palette_data": req.palette_data or {
+            "dominant_hex": "#0f172a",
+            "accent_hex": "#38bdf8",
+            "background_gradient": ["#020617", "#0f172a"],
+            "recommended_text_color": "#ffffff",
+        },
+        "product_bbox": req.product_bbox or {"x": 0, "y": 0, "w": 500, "h": 500, "gaze_direction": "right"},
         "market_intelligence": {},
         "variant_a_spec": {},
         "variant_b_spec": {},
@@ -229,9 +280,28 @@ async def generate_ad(req: AdGenerationRequest):
         "is_approved": False,
         "self_correction_logs": [],
         "brand_kit": brand_kit,
+        "campaign_goal": req.campaign_goal,
+        "discount_percent": req.discount_percent,
+        "price_text": req.price_text,
+        "price_was": req.price_was,
+        "price_now": req.price_now,
+        "region": req.region,
+        "staging_archetype": req.staging_archetype or "auto",
+        "use_ai_image": req.use_ai_image,
+        "image_prompt": req.image_prompt,
+        "image_model": req.image_model,
+        "poster_type": req.poster_type,
+        "design_style": req.design_style,
+        "color_theme": req.color_theme,
+        "custom_hex": req.custom_hex,
+        "copy_layout": req.copy_layout,
+        "mood_tags": req.mood_tags,
+        "aspect_ratio": req.aspect_ratio,
+        "ratios": [req.aspect_ratio] if req.aspect_ratio else [],
     }
     
-    final_state = graph.invoke(initial_state)
+    from starlette.concurrency import run_in_threadpool
+    final_state = await run_in_threadpool(graph.invoke, initial_state)
 
     run_id = final_state.get("run_id", run_id)
     rendered_image_urls = final_state.get("rendered_image_urls", {})
@@ -250,7 +320,7 @@ async def generate_ad(req: AdGenerationRequest):
         "overall_quality_score": final_state["overall_quality_score"],
         "iteration_count": final_state["iteration_count"],
         "is_approved": final_state["is_approved"],
-        "self_correction_logs": final_state["self_correction_logs"]
+        "self_correction_logs": final_state["self_correction_logs"],
     }
 
 
@@ -434,3 +504,4 @@ def ingest_url(req: UrlIngestRequest):
 @router.post("/compliance-check")
 def check_compliance_standalone(req: ComplianceCheckRequest):
     return audit_text_readability(req.foreground_hex, req.background_hex, req.font_size_pt)
+

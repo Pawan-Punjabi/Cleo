@@ -1,10 +1,8 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { 
-  ShieldCheck, 
-  Flame, 
-  MousePointer2, 
-  Hand, 
-  ZoomIn, 
+import {
+  MousePointer2,
+  Hand,
+  ZoomIn,
   ZoomOut,
   Upload,
   StickyNote,
@@ -14,6 +12,7 @@ import {
   Move,
   Target
 } from 'lucide-react';
+import type { PosterEntry } from './chat/chatTypes';
 
 export interface CanvasItem {
   id: string;
@@ -30,30 +29,134 @@ export interface CanvasItem {
 }
 
 interface InteractiveCanvasProps {
-  renderedImages: any;
-  renderedImageUrls?: Record<string, string>;
+  /**
+   * Every generated poster (from /api/generate-ad AND the chat run path),
+   * deduped by `${runId}::${ratio}` in App.tsx. Each entry becomes an
+   * immutable artboard on the canvas — left-panel edits never mutate it.
+   */
+  artboards: PosterEntry[];
   activeAspect: string;
-  activeVariant: string;
-  report: any;
   ingestData?: any;
   onCanvasImagesChange?: (files: File[]) => void;
   onGenerateAd?: () => void;
   adGenerating?: boolean;
+  /** Rename a poster's artboard label (updates the shared registry). */
+  onRenameBoard?: (id: string, name: string) => void;
+}
+
+/** An artboard pinned at its canvas position with frozen display geometry. */
+interface PlacedArtboard {
+  id: string;
+  name: string;
+  ratio: string;
+  url: string;
+  prompt?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+// ── World-geometry constants ────────────────────────────────────────────────
+const WORLD_ORIGIN = { x: 120, y: 60 };
+const GUTTER = 80;           // breathing room between artboards
+const ROW_MAX_WIDTH = 2600;  // wrap to a new row beyond this
+const BOARD_BASE_H = 420;    // nominal display height (world px)
+const DRAFT_CARD_W = 520;    // Draft brief card footprint ( obstacle for
+const DRAFT_CARD_H = 560;    // placement — new posters must not cover it )
+
+const ASPECT_WORLD_SIZES: Record<string, { w: number; h: number }> = {
+  '1:1': { w: 1080, h: 1080 },
+  '4:3': { w: 1440, h: 1080 },
+  '3:4': { w: 1080, h: 1440 },
+  '16:9': { w: 1920, h: 1080 },
+  '9:16': { w: 1080, h: 1920 },
+  '4:5': { w: 1080, h: 1350 },
+  '2:3': { w: 1080, h: 1620 },
+  '11:17': { w: 1100, h: 1700 },
+  'A4': { w: 2480, h: 3508 },
+};
+
+/** Frozen on-canvas display box for a ratio tag like "3:4" / "A4". */
+function artboardDisplaySize(ratio: string): { w: number; h: number } {
+  const base = ASPECT_WORLD_SIZES[ratio] ||
+    (ratio.includes(':')
+      ? (() => {
+          const [a, b] = ratio.split(':').map((n) => parseFloat(n));
+          return a > 0 && b > 0 ? { w: a, h: b } : null;
+        })()
+      : null) ||
+    { w: 1080, h: 1080 };
+  const ar = base.w / base.h;
+  let w = Math.round(BOARD_BASE_H * ar);
+  if (w < 260) w = 260;   // narrow boards keep a sensible footprint
+  if (w > 560) w = 560;   // wide boards don't sprawl
+  return { w, h: Math.round(w / ar) };
+}
+
+/**
+ * First free spot scanning rows top-to-bottom: extend the current row
+ * rightward until ROW_MAX_WIDTH, then wrap to the next free row.
+ *
+ * `placed` is really "occupied boxes" — other artboards AND the Draft brief
+ * card AND any images/notes dropped on the canvas. New artboards must never
+ * cover any of them; positions the user dragged manually are respected as-is.
+ */
+function findFreeSpot(
+  size: { w: number; h: number },
+  occupied: { x: number; y: number; w: number; h: number }[]
+): { x: number; y: number } {
+  const rows = new Set<number>([WORLD_ORIGIN.y]);
+  let maxBottom = WORLD_ORIGIN.y + size.h;
+  for (const b of occupied) {
+    rows.add(b.y);
+    // Every occupied box also contributes the row directly beneath it —
+    // lets boards tuck in under tall/dropped obstacles instead of jumping
+    // past the whole grid.
+    rows.add(b.y + b.h + GUTTER);
+    maxBottom = Math.max(maxBottom, b.y + b.h);
+  }
+  rows.add(maxBottom + GUTTER);
+
+  for (const y of [...rows].sort((a, b) => a - b)) {
+    const xs = new Set<number>([WORLD_ORIGIN.x]);
+    // Candidate x from every occupied box's right edge (the clash test
+    // below rejects any candidate that would still overlap, so offering
+    // extras only improves packing density — never correctness).
+    for (const b of occupied) {
+      xs.add(b.x + b.w + GUTTER);
+    }
+    for (const x of [...xs].sort((a, b) => a - b)) {
+      if (x + size.w > WORLD_ORIGIN.x + ROW_MAX_WIDTH) continue; // wrap
+      const clash = occupied.some(
+        (b) =>
+          x < b.x + b.w + GUTTER &&
+          x + size.w + GUTTER > b.x &&
+          y < b.y + b.h + GUTTER &&
+          y + size.h + GUTTER > b.y
+      );
+      if (!clash) return { x, y };
+    }
+  }
+  return { x: WORLD_ORIGIN.x, y: maxBottom + GUTTER }; // always safe
 }
 
 export const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
-  renderedImages,
-  renderedImageUrls,
+  artboards,
   activeAspect,
-  activeVariant,
-  report,
   ingestData,
   onCanvasImagesChange,
   onGenerateAd,
-  adGenerating
+  adGenerating,
+  onRenameBoard
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Inline artboard-name editing — one board editable at a time.
+  const [editingBoardId, setEditingBoardId] = useState<string | null>(null);
+  const [boardNameDraft, setBoardNameDraft] = useState<string>("");
+  const boardNameInputRef = useRef<HTMLInputElement>(null);
 
   // Pan & Zoom Engine State
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -63,47 +166,174 @@ export const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
   const [isPanning, setIsPanning] = useState<boolean>(false);
   const [panStart, setPanStart] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  // Overlays
-  const [showSafeZones, setShowSafeZones] = useState<boolean>(false);
-  const [showSaliency, setShowSaliency] = useState<boolean>(false);
-
-  // Dynamic Canvas Objects
+  // Dynamic Canvas Objects (dropped images, sticky notes)
   const [canvasItems, setCanvasItems] = useState<CanvasItem[]>([]);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
   const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDragOverCanvas, setIsDragOverCanvas] = useState<boolean>(false);
 
-  // Artboard position in canvas coordinates
-  const [artboardPos, setArtboardPos] = useState<{ x: number; y: number }>({ x: 120, y: 60 });
-  const [isDraggingArtboard, setIsDraggingArtboard] = useState<boolean>(false);
-  const [artboardDragOffset, setArtboardDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  // Immutable generated-art boards + their canvas positions.
+  const [placedBoards, setPlacedBoards] = useState<PlacedArtboard[]>([]);
+  const [dismissedBoardIds, setDismissedBoardIds] = useState<Set<string>>(new Set());
+  const [draggedBoardId, setDraggedBoardId] = useState<string | null>(null);
+  const [boardDragOffset, setBoardDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  // The pre-generation draft card (reactive to ingest by design — it is the
+  // BRIEF, not a poster). Generous position near the world origin.
+  const [draftPos, setDraftPos] = useState<{ x: number; y: number } | null>(null);
 
   const aspectResolutions: Record<string, { w: number; h: number; name: string }> = {
-    '1:1': { w: 1080, h: 1080, name: 'Square Feed' },
-    '9:16': { w: 1080, h: 1920, name: 'Story / Reels' },
-    '16:9': { w: 1920, h: 1080, name: 'Display Banner' },
-    'A4': { w: 2480, h: 3508, name: 'Print Poster' },
+    '1:1': { w: 1080, h: 1080, name: 'Square (1:1)' },
+    '4:3': { w: 1440, h: 1080, name: 'Landscape (4:3)' },
+    '3:4': { w: 1080, h: 1440, name: 'Portrait (3:4)' },
+    '16:9': { w: 1920, h: 1080, name: 'Display Banner (16:9)' },
+    '9:16': { w: 1080, h: 1920, name: 'Vertical Story (9:16)' },
+    '4:5': { w: 1080, h: 1350, name: 'Social Feed (4:5)' },
+    '2:3': { w: 1080, h: 1620, name: 'Print Poster (2:3)' },
+    '11:17': { w: 1100, h: 1700, name: 'Tabloid Print (11:17)' },
+    'A4': { w: 2480, h: 3508, name: 'Print Poster (A4)' },
   };
 
   const res = aspectResolutions[activeAspect] || { w: 1080, h: 1080, name: 'Artboard' };
-  // EP-14 §5.7: the chat stream carries servable render URLs only (never
-  // base64); fall back to them when the sync generate-ad map is absent.
-  const currentRender =
-    (renderedImages ? renderedImages[activeAspect] : null) ||
-    (renderedImageUrls ? renderedImageUrls[activeAspect] : null) ||
-    null;
-  const saliency = report?.saliency_eye_tracking;
 
-  // Center artboard on initial load
+  // ── Artboard sync: registry → placed boards ───────────────────────────────
+  // Positions of already-placed boards are preserved (the user may have
+  // dragged them); new entries pick a free spot; removed entries drop out
+  // unless deliberately dismissed from the canvas.
   useEffect(() => {
-    if (containerRef.current) {
+    setPlacedBoards((prev) => {
+      const live = new Map<string, PlacedArtboard>();
+      for (const p of prev) {
+        if (!dismissedBoardIds.has(p.id)) live.set(p.id, p);
+      }
+      let changed = false;
+      const next: PlacedArtboard[] = [];
+      // Occupied geometry beyond artboards: the Draft brief card (reactive
+      // to ingest) and every image/note dropped on the canvas. New posters
+      // must never cover either.
+      const obstacles: { x: number; y: number; w: number; h: number }[] = [];
+      if (ingestData && draftPos) {
+        obstacles.push({ x: draftPos.x, y: draftPos.y, w: DRAFT_CARD_W, h: DRAFT_CARD_H });
+      }
+      for (const item of canvasItems) {
+        obstacles.push({ x: item.x, y: item.y, w: item.width, h: item.height });
+      }
+      for (const a of artboards) {
+        if (!a.url || dismissedBoardIds.has(a.id)) continue;
+        const existing = live.get(a.id);
+        if (existing) {
+          live.delete(a.id);
+          if (
+            existing.url !== a.url ||
+            existing.name !== a.name ||
+            (existing.prompt || '') !== (a.image_prompt || '')
+          ) {
+            next.push({
+              ...existing,
+              url: a.url,
+              name: a.name,
+              prompt: a.image_prompt || ''
+            });
+            changed = true;
+          } else {
+            next.push(existing);
+          }
+        } else {
+          const size = artboardDisplaySize(a.ratio);
+          const spot = findFreeSpot(size, [...obstacles, ...next, ...live.values()]);
+          next.push({
+            id: a.id,
+            name: a.name,
+            ratio: a.ratio,
+            url: a.url,
+            prompt: a.image_prompt || '',
+            x: spot.x,
+            y: spot.y,
+            w: size.w,
+            h: size.h
+          });
+          changed = true;
+        }
+      }
+      if (live.size > 0) changed = true; // registry entry disappeared
+      return changed ? next : prev;
+    });
+    // dismissedBoardIds intentionally excluded: a dismiss must not re-pop old
+    // positions on subsequent syncs. Obstacle states (draftPos/canvasItems)
+    // ARE included: their fixes keep the occupancy map current for the next
+    // arriving poster.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [artboards, draftPos, canvasItems, ingestData]);
+
+  // Draft card starts near the viewport center of the world — but if boards/
+  // dropped items already occupy that area (e.g. a remount into a populated
+  // canvas), it parks in the first free spot instead of covering them.
+  useEffect(() => {
+    if (!draftPos && containerRef.current) {
       const rect = containerRef.current.getBoundingClientRect();
-      const centerX = rect.width / 2 - 250;
-      const centerY = rect.height / 2 - 240;
-      setArtboardPos({ x: Math.max(40, centerX), y: Math.max(30, centerY) });
+      const wanted = {
+        x: Math.max(40, rect.width / 2 - 480),
+        y: Math.max(30, rect.height / 2 - 480)
+      };
+      const occupied = [
+        ...placedBoards.map(b => ({ x: b.x, y: b.y, w: b.w, h: b.h })),
+        ...canvasItems.map(i => ({ x: i.x, y: i.y, w: i.width, h: i.height }))
+      ];
+      const covered = occupied.some(
+        (b) =>
+          wanted.x < b.x + b.w + GUTTER &&
+          wanted.x + DRAFT_CARD_W + GUTTER > b.x &&
+          wanted.y < b.y + b.h + GUTTER &&
+          wanted.y + DRAFT_CARD_H + GUTTER > b.y
+      );
+      const spot = covered ? findFreeSpot({ w: DRAFT_CARD_W, h: DRAFT_CARD_H }, occupied) : wanted;
+      setDraftPos(spot);
     }
+  }, [draftPos]);
+
+  // Artboard inline-rename focus handling.
+  const commitBoardRename = useCallback(() => {
+    if (editingBoardId) {
+      const trimmed = boardNameDraft.trim();
+      if (trimmed && trimmed !== placedBoards.find((b) => b.id === editingBoardId)?.name) {
+        onRenameBoard?.(editingBoardId, trimmed);
+      }
+    }
+    setEditingBoardId(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingBoardId, boardNameDraft, onRenameBoard]);
+
+  useEffect(() => {
+    if (!editingBoardId) return;
+    boardNameInputRef.current?.focus();
+    boardNameInputRef.current?.select();
+  }, [editingBoardId]);
+
+  // Keep refs in sync for the native wheel listener without re-attaching
+  const panRef = useRef(pan);
+  panRef.current = pan;
+  const zoomRef = useRef(zoomLevel);
+  zoomRef.current = zoomLevel;
+
+  // Auto-scroll the view to a freshly generated artboard so it is always
+  // visible the moment its run completes.
+  const knownBoardIdsRef = useRef<Set<string>>(new Set());
+  const centerOnBoard = useCallback((board: PlacedArtboard) => {
+    if (!containerRef.current) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    setPan({
+      x: rect.width / 2 - (board.x + board.w / 2),
+      y: rect.height / 2 - (board.y + board.h / 2)
+    });
   }, []);
+
+  useEffect(() => {
+    if (placedBoards.length === 0) return;
+    const newest = placedBoards.filter((b) => !knownBoardIdsRef.current.has(b.id));
+    for (const b of placedBoards) knownBoardIdsRef.current.add(b.id);
+    if (newest.length > 0) centerOnBoard(newest[newest.length - 1]);
+  }, [placedBoards, centerOnBoard]);
 
   // Keyboard navigation & spacebar panning
   useEffect(() => {
@@ -126,8 +356,13 @@ export const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
         if (e.ctrlKey || e.metaKey) e.preventDefault();
         setZoomLevel(100);
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedItemId) {
-          setCanvasItems(prev => prev.filter(item => item.id !== selectedItemId));
+        if (selectedItemId && selectedItemId !== 'draft') {
+          if (placedBoards.some((b) => b.id === selectedItemId)) {
+            setDismissedBoardIds((prev) => new Set(prev).add(selectedItemId));
+            setPlacedBoards((prev) => prev.filter((b) => b.id !== selectedItemId));
+          } else {
+            setCanvasItems(prev => prev.filter(item => item.id !== selectedItemId));
+          }
           setSelectedItemId(null);
         }
       }
@@ -145,13 +380,7 @@ export const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
     };
-  }, [selectedItemId]);
-
-  // Keep refs in sync for the native wheel listener without re-attaching
-  const panRef = useRef(pan);
-  panRef.current = pan;
-  const zoomRef = useRef(zoomLevel);
-  zoomRef.current = zoomLevel;
+  }, [selectedItemId, placedBoards]);
 
   // Convert Screen coordinates to Canvas World coordinates
   const screenToWorld = useCallback((clientX: number, clientY: number) => {
@@ -257,7 +486,7 @@ export const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
         return;
       }
 
-      if (!draggedItemId && !isDraggingArtboard) return;
+      if (!draggedItemId && !draggedBoardId) return;
 
       if (animationFrameId) return;
 
@@ -283,11 +512,22 @@ export const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
             }
             return item;
           }));
-        } else if (isDraggingArtboard) {
-          setArtboardPos({
-            x: Math.round(worldX - artboardDragOffset.x),
-            y: Math.round(worldY - artboardDragOffset.y)
+        } else if (draggedBoardId === 'draft') {
+          setDraftPos({
+            x: Math.round(worldX - boardDragOffset.x),
+            y: Math.round(worldY - boardDragOffset.y)
           });
+        } else if (draggedBoardId) {
+          setPlacedBoards(prev => prev.map(b => {
+            if (b.id === draggedBoardId) {
+              return {
+                ...b,
+                x: Math.round(worldX - boardDragOffset.x),
+                y: Math.round(worldY - boardDragOffset.y)
+              };
+            }
+            return b;
+          }));
         }
       });
     };
@@ -295,14 +535,14 @@ export const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
     const handleWindowMouseUp = () => {
       setIsPanning(false);
       setDraggedItemId(null);
-      setIsDraggingArtboard(false);
+      setDraggedBoardId(null);
       if (animationFrameId) {
         cancelAnimationFrame(animationFrameId);
         animationFrameId = null;
       }
     };
 
-    if (draggedItemId || isDraggingArtboard || isPanning) {
+    if (draggedItemId || draggedBoardId || isPanning) {
       window.addEventListener('mousemove', handleWindowMouseMove);
       window.addEventListener('mouseup', handleWindowMouseUp);
     }
@@ -314,7 +554,7 @@ export const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
         cancelAnimationFrame(animationFrameId);
       }
     };
-  }, [draggedItemId, isDraggingArtboard, isPanning, dragOffset, artboardDragOffset, panStart]);
+  }, [draggedItemId, draggedBoardId, isPanning, dragOffset, boardDragOffset, panStart]);
 
   // Handle native file drop directly onto canvas
   const handleFileDrop = (e: React.DragEvent) => {
@@ -411,50 +651,86 @@ export const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
     });
   };
 
-  // Start dragging artboard
-  const handleArtboardHeaderMouseDown = (e: React.MouseEvent) => {
+  // Start dragging an artboard (or the draft card via id === 'draft')
+  const handleBoardMouseDown = (
+    e: React.MouseEvent,
+    boardId: string,
+    pos: { x: number; y: number }
+  ) => {
     e.stopPropagation();
     if (isSpacePressed || activeTool === 'hand' || e.button === 1) return;
 
-    setIsDraggingArtboard(true);
-    setSelectedItemId('artboard');
+    setSelectedItemId(boardId);
+    setDraggedBoardId(boardId);
     const worldPos = screenToWorld(e.clientX, e.clientY);
-    setArtboardDragOffset({
-      x: worldPos.x - artboardPos.x,
-      y: worldPos.y - artboardPos.y
+    setBoardDragOffset({
+      x: worldPos.x - pos.x,
+      y: worldPos.y - pos.y
     });
   };
 
-  // Delete item
+  // Remove an artboard from the canvas (registry entry stays for chat use).
+  const handleDismissBoard = (id: string) => {
+    setDismissedBoardIds(prev => new Set(prev).add(id));
+    setPlacedBoards(prev => prev.filter(b => b.id !== id));
+    if (selectedItemId === id) setSelectedItemId(null);
+  };
+
+  // Delete item (canvas items only)
   const handleDeleteItem = (id: string) => {
     setCanvasItems(prev => prev.filter(item => item.id !== id));
     if (selectedItemId === id) setSelectedItemId(null);
   };
 
-  // Reset View to Center Artboard
+  // Reset View = Fit ALL artboards, the draft card & canvas items in view
   const handleResetView = () => {
-    setZoomLevel(100);
-    if (containerRef.current) {
-      const rect = containerRef.current.getBoundingClientRect();
-      setPan({
-        x: rect.width / 2 - (artboardPos.x + 240),
-        y: rect.height / 2 - (artboardPos.y + 240)
-      });
-    } else {
-      setPan({ x: 0, y: 0 });
+    const boxes: { x: number; y: number; w: number; h: number }[] = [
+      ...placedBoards.map(b => ({ x: b.x, y: b.y, w: b.w, h: b.h })),
+      ...canvasItems.map(item => ({ x: item.x, y: item.y, w: item.width, h: item.height }))
+    ];
+    if (ingestData && draftPos) {
+      boxes.push({ x: draftPos.x, y: draftPos.y, w: DRAFT_CARD_W, h: DRAFT_CARD_H });
     }
+    if (!containerRef.current) return;
+    const rect = containerRef.current.getBoundingClientRect();
+
+    if (boxes.length === 0) {
+      setZoomLevel(100);
+      setPan({ x: 0, y: 0 });
+      return;
+    }
+
+    const minX = Math.min(...boxes.map(b => b.x));
+    const minY = Math.min(...boxes.map(b => b.y));
+    const maxX = Math.max(...boxes.map(b => b.x + b.w));
+    const maxY = Math.max(...boxes.map(b => b.y + b.h));
+
+    const padding = 60;
+    const contentW = maxX - minX + padding * 2;
+    const contentH = maxY - minY + padding * 2;
+
+    const fitZoom = Math.min(250, Math.max(25, Math.round(
+      Math.min(rect.width / contentW, rect.height / contentH) * 100
+    )));
+    const scale = fitZoom / 100;
+
+    setZoomLevel(fitZoom);
+    setPan({
+      x: rect.width / 2 - (minX + (maxX - minX) / 2) * scale,
+      y: rect.height / 2 - (minY + (maxY - minY) / 2) * scale
+    });
   };
 
   return (
-    <div 
+    <div
       ref={containerRef}
       onMouseDown={handleMouseDown}
       onDragOver={(e) => { e.preventDefault(); setIsDragOverCanvas(true); }}
       onDragLeave={() => setIsDragOverCanvas(false)}
       onDrop={handleFileDrop}
       className={`flex-1 relative overflow-hidden outline-none ${
-        isSpacePressed || activeTool === 'hand' 
-          ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') 
+        isSpacePressed || activeTool === 'hand'
+          ? (isPanning ? 'cursor-grabbing' : 'cursor-grab')
           : 'cursor-default'
       }`}
       style={{
@@ -481,7 +757,8 @@ export const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
 
       {/* Top Floating Canvas HUD */}
       <div className="absolute top-3 left-3 right-3 flex items-center justify-between z-30 pointer-events-none">
-        {/* Workspace Tag */}
+        {/* Workspace Tag — reflects the DRAFT format only; every placed
+            artboard carries its own frozen ratio label. */}
         <div className="flex items-center space-x-1.5 pointer-events-auto">
           <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-[50px] bg-[var(--cleo-canvas)]/95 border border-[var(--cleo-hairline)] backdrop-blur-md text-[11px] font-mono text-black/60 shadow-sm">
             <span className="text-[var(--cleo-ink)] font-bold">#</span>
@@ -489,73 +766,139 @@ export const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
             <span className="text-black/45">({res.w} × {res.h})</span>
           </div>
 
-          <div className="px-2 py-1 rounded-[50px] text-[10px] font-mono text-black/60 bg-[var(--cleo-surface-soft)] border border-[var(--cleo-hairline)] shadow-sm">
-            Variant {activeVariant}
-          </div>
-
-          {canvasItems.length > 0 && (
+          {placedBoards.length > 0 && (
             <div className="px-2 py-1 rounded-[50px] text-[10px] font-mono bg-[var(--cleo-surface-soft)] text-[var(--cleo-success)] border border-[var(--cleo-hairline)] shadow-sm">
-              {canvasItems.length} Canvas Item{canvasItems.length > 1 ? 's' : ''}
+              {placedBoards.length} Poster{placedBoards.length > 1 ? 's' : ''} on canvas
             </div>
           )}
-        </div>
-
-        {/* Viewport Overlays Quick Buttons */}
-        <div className="flex items-center space-x-1 bg-[var(--cleo-canvas)]/95 backdrop-blur-md p-0.5 rounded-[50px] border border-[var(--cleo-hairline)] shadow-sm pointer-events-auto">
-          <button
-            onClick={() => setShowSafeZones(!showSafeZones)}
-            className={`px-2.5 py-1 rounded-[50px] text-[11px] font-medium flex items-center space-x-1.5 transition-all cursor-pointer ${
-              showSafeZones
-                ? 'bg-[var(--cleo-primary)] text-[var(--cleo-on-primary)] border border-[var(--cleo-primary)]'
-                : 'text-black/60 hover:text-[var(--cleo-ink)] hover:bg-[var(--cleo-hairline-soft)]'
-            }`}
-            title="Toggle Platform Safe-Zone Margins"
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Safe Zones</span>
-          </button>
-
-          <button
-            onClick={() => setShowSaliency(!showSaliency)}
-            className={`px-2.5 py-1 rounded-[50px] text-[11px] font-medium flex items-center space-x-1.5 transition-all cursor-pointer ${
-              showSaliency
-                ? 'bg-[var(--cleo-primary)] text-[var(--cleo-on-primary)] border border-[var(--cleo-primary)]'
-                : 'text-black/60 hover:text-[var(--cleo-ink)] hover:bg-[var(--cleo-hairline-soft)]'
-            }`}
-            title="Toggle Visual Saliency & Gaze Flow Guide"
-          >
-            <Flame className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Saliency</span>
-          </button>
         </div>
       </div>
 
       {/* World Transform Container */}
-      <div 
+      <div
         className="absolute inset-0 origin-top-left pointer-events-none"
         style={{
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoomLevel / 100})`
         }}
       >
-        {/* 1. ARTBOARD NODE ON CANVAS (Only shown when ad is generated or product data is ingested) */}
-        {(currentRender || ingestData) && (
+        {/* 1. GENERATED POSTER ARTBOARDS — immutable artifacts. Each run is
+            its own frame; left-panel edits never re-aim what's inside. */}
+        {placedBoards.map((board) => {
+          const boardRes = aspectResolutions[board.ratio] || { w: 1080, h: 1080, name: board.ratio };
+          const isSelected = selectedItemId === board.id;
+          return (
+            <div
+              key={board.id}
+              className="absolute pointer-events-auto select-none group"
+              style={{
+                transform: `translate(${board.x}px, ${board.y}px)`,
+                willChange: 'transform'
+              }}
+              onClick={(e) => { e.stopPropagation(); setSelectedItemId(board.id); }}
+            >
+              {/* Artboard Frame Header (Figma style, draggable) */}
+              <div
+                onMouseDown={(e) => handleBoardMouseDown(e, board.id, board)}
+                className="flex items-center justify-between py-1 px-1 -mt-7 cursor-grab active:cursor-grabbing text-[11px] font-mono text-black/60 hover:text-[var(--cleo-ink)] group"
+              >
+                <div className="flex items-center space-x-1.5 min-w-0">
+                  <span className="text-[var(--cleo-ink)] font-bold shrink-0">#</span>
+                  {editingBoardId === board.id ? (
+                    <input
+                      ref={boardNameInputRef}
+                      value={boardNameDraft}
+                      onChange={(e) => setBoardNameDraft(e.target.value)}
+                      onBlur={commitBoardRename}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") commitBoardRename();
+                        if (e.key === "Escape") setEditingBoardId(null);
+                      }}
+                      onMouseDown={(e) => e.stopPropagation()} // keep rename free of frame-dragging
+                      onClick={(e) => e.stopPropagation()}
+                      className="max-w-[200px] px-1 py-0 rounded-[4px] text-[11px] font-mono font-semibold text-[var(--cleo-ink)] bg-[var(--cleo-canvas)] border border-[var(--cleo-primary)] focus:outline-none"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditingBoardId(board.id);
+                        setBoardNameDraft(board.name);
+                      }}
+                      onMouseDown={(e) => e.stopPropagation()} // click-to-rename, not frame-drag
+                      className="font-semibold text-[var(--cleo-ink)] truncate hover:underline cursor-pointer"
+                      title="Click to rename"
+                    >
+                      {board.name}
+                    </button>
+                  )}
+                  <span className="text-black/45 shrink-0">({boardRes.w} × {boardRes.h})</span>
+                  {board.prompt && (
+                    <span className="ml-1 px-1.5 py-0.5 rounded-[50px] bg-[var(--cleo-primary)] text-[var(--cleo-on-primary)] font-mono text-[8px] flex items-center gap-1 shadow-sm shrink-0">
+                      <Sparkles className="w-2 h-2 text-[#fbbf24]" /> AI
+                    </span>
+                  )}
+                </div>
+                <div className="opacity-0 group-hover:opacity-100 flex items-center space-x-1 text-[10px] text-[var(--cleo-ink)] shrink-0 ml-2">
+                  <Move className="w-3 h-3" />
+                  <span>Drag frame</span>
+                </div>
+              </div>
+
+              {/* Artboard Body */}
+              <div className={`relative rounded-[24px] overflow-hidden bg-[var(--cleo-surface-soft)] shadow-sm border border-[var(--cleo-hairline)] ${
+                isSelected ? 'studio-selection-box' : ''
+              }`}>
+                {isSelected && (
+                  <>
+                    <div className="studio-handle -top-[4px] -left-[4px]" />
+                    <div className="studio-handle -top-[4px] -right-[4px]" />
+                    <div className="studio-handle -bottom-[4px] -left-[4px]" />
+                    <div className="studio-handle -bottom-[4px] -right-[4px]" />
+                  </>
+                )}
+
+                {/* Showcase ONLY the final generated poster */}
+                <img
+                  src={board.url}
+                  alt={`Poster ${board.ratio}`}
+                  style={{ width: `${board.w}px`, height: `${board.h}px` }}
+                  className="w-full h-full object-cover block select-none pointer-events-none rounded-[24px]"
+                  draggable={false}
+                />
+
+                {/* Hover remove — canvas-only dismiss */}
+                <button
+                  onClick={(e) => { e.stopPropagation(); handleDismissBoard(board.id); }}
+                  className="absolute -top-2.5 -right-2.5 w-6 h-6 rounded-full bg-[var(--cleo-canvas)]/95 hover:bg-[var(--studio-danger)] text-black/60 hover:text-white border border-[var(--cleo-hairline)] shadow-sm flex items-center justify-center opacity-0 group-hover:opacity-100 hover:opacity-100 transition-all cursor-pointer z-20 scale-90 hover:scale-100"
+                  title="Remove poster from canvas"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+          );
+        })}
+
+        {/* 2. PRE-GENERATION DRAFT CARD — reactive to ingest on purpose: it
+            shows the brief that shapes the NEXT run, never an existing poster. */}
+        {ingestData && draftPos && (
           <div
             className="absolute pointer-events-auto select-none"
             style={{
-              transform: `translate(${artboardPos.x}px, ${artboardPos.y}px)`,
+              transform: `translate(${draftPos.x}px, ${draftPos.y}px)`,
               willChange: 'transform'
             }}
-            onClick={(e) => { e.stopPropagation(); setSelectedItemId('artboard'); }}
+            onClick={(e) => { e.stopPropagation(); setSelectedItemId('draft'); }}
           >
-            {/* Artboard Frame Header (Figma style, draggable) */}
-            <div 
-              onMouseDown={handleArtboardHeaderMouseDown}
+            <div
+              onMouseDown={(e) => handleBoardMouseDown(e, 'draft', draftPos)}
               className="flex items-center justify-between py-1 px-1 -mt-7 cursor-grab active:cursor-grabbing text-[11px] font-mono text-black/60 hover:text-[var(--cleo-ink)] group"
             >
               <div className="flex items-center space-x-1.5">
                 <span className="text-[var(--cleo-ink)] font-bold">#</span>
-                <span className="font-semibold text-[var(--cleo-ink)]">{res.name}</span>
-                <span className="text-black/45">({res.w} × {res.h})</span>
+                <span className="font-semibold text-[var(--cleo-ink)]">Draft Brief</span>
+                <span className="text-black/45">({res.name})</span>
               </div>
               <div className="opacity-0 group-hover:opacity-100 flex items-center space-x-1 text-[10px] text-[var(--cleo-ink)]">
                 <Move className="w-3 h-3" />
@@ -563,133 +906,71 @@ export const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
               </div>
             </div>
 
-            {/* Artboard Body */}
-            <div className={`relative rounded-[24px] overflow-hidden bg-[var(--cleo-surface-soft)] shadow-sm flex items-center justify-center border border-[var(--cleo-hairline)] ${
-              selectedItemId === 'artboard' ? 'studio-selection-box' : ''
-            }`}>
-              {/* Selection Handles (only when artboard is selected) */}
-              {selectedItemId === 'artboard' && (
-                <>
-                  <div className="studio-handle -top-[4px] -left-[4px]" />
-                  <div className="studio-handle -top-[4px] -right-[4px]" />
-                  <div className="studio-handle -bottom-[4px] -left-[4px]" />
-                  <div className="studio-handle -bottom-[4px] -right-[4px]" />
-                </>
-              )}
+            <div className="w-[480px] h-[480px] bg-[var(--cleo-surface-soft)] p-6 flex flex-col justify-between relative border border-[var(--cleo-hairline)] rounded-[24px]">
+              {/* Background Tint from palette */}
+              <div
+                className="absolute inset-0 opacity-10 pointer-events-none rounded-[24px]"
+                style={{
+                  backgroundColor: ingestData.palette_data?.dominant_hex || '#dceeb1'
+                }}
+              />
 
-              {/* If Ad is Generated */}
-              {currentRender ? (
+              <div className="z-10 flex items-center justify-between">
+                <span className="px-2 py-0.5 rounded-[6px] bg-[#e7f4ec] text-[var(--cleo-success)] font-mono text-[10px] font-semibold border border-[#bfe3cb]">
+                  INGESTION READY
+                </span>
+                <span className="text-[10px] font-mono text-black/45">
+                  GAZE: {ingestData.product_bbox?.gaze_direction?.toUpperCase() || 'RIGHT'}
+                </span>
+              </div>
+
+              {/* Hero Cutout Preview */}
+              <div className="z-10 flex-1 flex flex-col items-center justify-center p-4">
                 <img
-                  src={currentRender}
-                  alt={`Poster ${activeAspect}`}
-                  className="max-h-[520px] max-w-[720px] w-auto h-auto object-contain block select-none pointer-events-none"
+                  src={ingestData.clean_image_url}
+                  alt="Cutout Preview"
+                  className="max-h-56 max-w-full object-contain drop-shadow-md"
                 />
-              ) : (
-                /* If Ingested but not yet generated */
-                <div className="w-[480px] h-[480px] bg-[var(--cleo-surface-soft)] p-6 flex flex-col justify-between relative border border-[var(--cleo-hairline)]">
-                  {/* Background Tint from palette */}
-                  <div 
-                    className="absolute inset-0 opacity-10 pointer-events-none"
-                    style={{
-                      backgroundColor: ingestData.palette_data?.dominant_hex || '#dceeb1'
-                    }}
-                  />
+                <h3 className="mt-4 text-base font-semibold text-[var(--cleo-ink)] text-center">
+                  {ingestData.product_name}
+                </h3>
+                {ingestData.offer_objective && (
+                  <p className="text-xs text-[var(--cleo-ink)] font-medium text-center mt-1 flex items-center justify-center gap-1">
+                    <Target className="w-3.5 h-3.5 inline" />
+                    <span>{ingestData.offer_objective}</span>
+                  </p>
+                )}
+              </div>
 
-                  <div className="z-10 flex items-center justify-between">
-                    <span className="px-2 py-0.5 rounded-[6px] bg-[#e7f4ec] text-[var(--cleo-success)] font-mono text-[10px] font-semibold border border-[#bfe3cb]">
-                      INGESTION READY
-                    </span>
-                    <span className="text-[10px] font-mono text-black/45">
-                      GAZE: {ingestData.product_bbox?.gaze_direction?.toUpperCase() || 'RIGHT'}
-                    </span>
-                  </div>
-
-                  {/* Hero Cutout Preview */}
-                  <div className="z-10 flex-1 flex flex-col items-center justify-center p-4">
-                    <img
-                      src={ingestData.clean_image_url}
-                      alt="Cutout Preview"
-                      className="max-h-56 max-w-full object-contain drop-shadow-md"
+              <div className="z-10 flex items-center justify-between pt-3 border-t border-[var(--cleo-hairline)]">
+                <div className="flex items-center space-x-1.5">
+                  {ingestData.palette_data?.palette?.map((hex: string, i: number) => (
+                    <div
+                      key={i}
+                      className="w-4 h-4 rounded-full border border-black/10 shadow-sm"
+                      style={{ backgroundColor: hex }}
                     />
-                    <h3 className="mt-4 text-base font-semibold text-[var(--cleo-ink)] text-center">
-                      {ingestData.product_name}
-                    </h3>
-                    {ingestData.offer_objective && (
-                      <p className="text-xs text-[var(--cleo-ink)] font-medium text-center mt-1 flex items-center justify-center gap-1">
-                        <Target className="w-3.5 h-3.5 inline" />
-                        <span>{ingestData.offer_objective}</span>
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="z-10 flex items-center justify-between pt-3 border-t border-[var(--cleo-hairline)]">
-                    <div className="flex items-center space-x-1.5">
-                      {ingestData.palette_data?.palette?.map((hex: string, i: number) => (
-                        <div 
-                          key={i} 
-                          className="w-4 h-4 rounded-full border border-black/10 shadow-sm" 
-                          style={{ backgroundColor: hex }} 
-                        />
-                      ))}
-                    </div>
-
-                    {onGenerateAd && (
-                      <button
-                        onClick={onGenerateAd}
-                        disabled={adGenerating}
-                        className="px-3.5 py-1.5 rounded-[50px] bg-[var(--cleo-primary)] hover:bg-[#1a1a1a] text-[var(--cleo-on-primary)] font-medium text-xs flex items-center space-x-1.5 transition-all cursor-pointer shadow-sm active:scale-95 disabled:opacity-50"
-                      >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>{adGenerating ? 'Generating...' : 'Synthesize Poster'}</span>
-                      </button>
-                    )}
-                  </div>
+                  ))}
                 </div>
-              )}
 
-              {/* Safe-Zone Guide Overlay */}
-              {showSafeZones && (
-                <div className="absolute inset-0 pointer-events-none flex flex-col justify-between border border-[var(--cleo-primary)]/50 p-5 bg-[var(--cleo-primary)]/[0.04] z-20">
-                  <div className="bg-[var(--cleo-canvas)]/95 text-[var(--cleo-ink)] text-[10px] font-mono border border-[var(--cleo-hairline)] px-2.5 py-1 rounded-[8px] text-center shadow-sm">
-                    TOP SAFE MARGIN (14%) — STORIES & REELS HEADER
-                  </div>
-                  <div className="border border-dashed border-[var(--cleo-primary)]/30 flex-1 my-3 flex items-center justify-center">
-                    <span className="text-[var(--cleo-ink)] text-xs font-mono bg-[var(--cleo-canvas)]/95 border border-[var(--cleo-hairline)] px-3 py-1 rounded-[8px] shadow-sm">
-                      SAFE INTERACTIVE ZONE
-                    </span>
-                  </div>
-                  <div className="bg-[var(--cleo-canvas)]/95 text-[var(--cleo-ink)] text-[10px] font-mono border border-[var(--cleo-hairline)] px-2.5 py-1 rounded-[8px] text-center shadow-sm">
-                    BOTTOM SAFE MARGIN (18%) — CTA / AUDIO / CAPTION CLEARANCE
-                  </div>
-                </div>
-              )}
-
-              {/* Eye-Tracking Saliency Heatmap Overlay */}
-              {showSaliency && (
-                <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center p-6 bg-[var(--cleo-canvas)]/50 backdrop-blur-[1px] z-20">
-                  {/* Subtle Precision Focus Reticles */}
-                  <div className="absolute top-[32%] left-[48%] -translate-x-1/2 -translate-y-1/2 w-32 h-32 rounded-full border border-[var(--cleo-accent-magenta)]/50 bg-[var(--cleo-accent-magenta)]/10 pointer-events-none" />
-                  <div className="absolute top-[52%] left-[48%] -translate-x-1/2 -translate-y-1/2 w-44 h-24 rounded-[16px] border border-[var(--cleo-block-navy)]/40 bg-[var(--cleo-block-navy)]/10 pointer-events-none" />
-                  <div className="absolute bottom-[22%] left-[48%] -translate-x-1/2 -translate-y-1/2 w-28 h-12 rounded-full border border-[var(--cleo-success)]/40 bg-[var(--cleo-success)]/10 pointer-events-none" />
-
-                  <div className="z-10 bg-[var(--cleo-canvas)]/95 border border-[var(--cleo-hairline)] rounded-[16px] p-3 text-center space-y-1 shadow-sm max-w-sm">
-                    <div className="text-xs font-medium text-[var(--cleo-ink)] flex items-center justify-center gap-1.5">
-                      <Flame className="w-3.5 h-3.5 text-[var(--cleo-accent-magenta)]" />
-                      <span>Attention Flow: Hero (45%) &rarr; Headline (35%) &rarr; CTA (20%)</span>
-                    </div>
-                    <div className="text-[11px] text-black/60 font-mono">
-                      Saliency Index: <span className="text-[var(--cleo-ink)] font-semibold">{((saliency?.saliency_score || 0.88) * 100).toFixed(0)}/100</span> ({saliency?.reading_flow || 'Z-Pattern Scan'})
-                    </div>
-                  </div>
-                </div>
-              )}
+                {onGenerateAd && (
+                  <button
+                    onClick={onGenerateAd}
+                    disabled={adGenerating}
+                    className="px-3.5 py-1.5 rounded-[50px] bg-[var(--cleo-primary)] hover:bg-[#1a1a1a] text-[var(--cleo-on-primary)] font-medium text-xs flex items-center space-x-1.5 transition-all cursor-pointer shadow-sm active:scale-95 disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{adGenerating ? 'Generating...' : 'Generate New Poster'}</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         )}
 
         {/* Empty Canvas Friendly Welcome Hint (Non-intrusive) */}
-        {!currentRender && !ingestData && canvasItems.length === 0 && (
-          <div 
+        {placedBoards.length === 0 && !ingestData && canvasItems.length === 0 && (
+          <div
             className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center justify-center p-8 rounded-[24px] border border-dashed border-[var(--cleo-hairline)] bg-[var(--cleo-surface-soft)]/60 backdrop-blur-[1px] text-center space-y-3 pointer-events-auto cursor-pointer hover:border-[var(--cleo-primary)] transition-colors group"
             onClick={() => fileInputRef.current?.click()}
           >
@@ -707,7 +988,7 @@ export const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
           </div>
         )}
 
-        {/* 2. DYNAMIC CANVAS ITEMS (IMAGES & NOTES) */}
+        {/* 3. DYNAMIC CANVAS ITEMS (IMAGES & NOTES) */}
         {canvasItems.map(item => {
           const isSelected = selectedItemId === item.id;
 
@@ -883,11 +1164,11 @@ export const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
           <ZoomIn className="w-3.5 h-3.5" />
         </button>
 
-        {/* Reset View Button */}
+        {/* Fit View Button */}
         <button
           onClick={handleResetView}
           className="p-1.5 rounded-[8px] text-black/60 hover:text-[var(--cleo-ink)] hover:bg-[var(--cleo-hairline-soft)] transition-all cursor-pointer"
-          title="Center Artboard & Reset View"
+          title="Fit all posters in view"
         >
           <Maximize2 className="w-3.5 h-3.5" />
         </button>

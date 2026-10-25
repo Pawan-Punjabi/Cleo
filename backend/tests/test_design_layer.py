@@ -141,6 +141,33 @@ def test_body_hooks_emits_ratio_ground_and_knob_declarations():
     assert plan_to_design_knobs(plan)["ground"] == "panel"
 
 
+def test_compose_html_writes_ratio_class_onto_the_real_body():
+    """The ratio class must reach the document's real ``<body>`` — not a
+    ``<body>`` mentioned inside an authoring comment (which used to swallow it,
+    leaving every non-1:1 render on the authored 1:1 layout)."""
+    from app.render.chromium import compose_html
+    from app.render.template_binder import build_layout
+    from app.render.templates import TemplateResolver
+
+    from _render_support import TEMPLATES_DIR
+
+    if not TEMPLATES_DIR.is_dir():
+        pytest.skip("templates directory not present")
+
+    template = TemplateResolver(str(TEMPLATES_DIR)).load("bold-editorial")
+    if template is None:
+        pytest.skip("bold-editorial template not present")
+
+    spec = {"headline": "H", "subtext": "S", "cta_text": "C"}
+    html, _ = compose_html(
+        template, build_layout(template, "9:16", spec), variant_spec=spec
+    )
+
+    assert '<body class="ratio-9-16"' in html  # real body carries the class
+    assert '<body class="ratio-1-1"' not in html  # authored default replaced
+    assert "onto <body>" in html  # comment mention left intact
+
+
 @pytest.mark.engine_seam
 def test_lazy_engine_module_import_is_playwright_free(monkeypatch):
     """Importing ``app.render`` must not require Playwright (browser-free CI)."""

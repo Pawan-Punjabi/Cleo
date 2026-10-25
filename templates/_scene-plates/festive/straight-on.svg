@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1600" viewBox="0 0 1600 1600">
+  <defs>
+    <linearGradient id="room" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a1c33"/><stop offset=".6" stop-color="#2b1426"/><stop offset="1" stop-color="#1f0e1b"/>
+    </linearGradient>
+    <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c1423"/><stop offset="1" stop-color="#170a12"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#ffcf8a" stop-opacity=".8"/><stop offset="1" stop-color="#ffcf8a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="contact" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#000000" stop-opacity=".5"/><stop offset="1" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="1600" fill="url(#room)"/>
+  <rect y="1000" width="1600" height="600" fill="url(#floor)"/>
+  <g fill="url(#glow)">
+    <circle cx="220" cy="300" r="120"/><circle cx="420" cy="180" r="70"/><circle cx="1340" cy="260" r="140"/>
+    <circle cx="1180" cy="150" r="60"/><circle cx="1480" cy="520" r="90"/><circle cx="140" cy="620" r="70"/>
+  </g>
+  <path d="M-40 120c300 120 620 120 920 30 320-96 560-70 760 10" fill="none" stroke="#2f6b4f" stroke-width="10" opacity=".9"/>
+  <g fill="#ffd166">
+    <circle cx="300" cy="196" r="14"/><circle cx="620" cy="132" r="14"/><circle cx="980" cy="128" r="14"/><circle cx="1300" cy="176" r="14"/>
+  </g>
+  <ellipse cx="800" cy="1010" rx="450" ry="70" fill="url(#contact)"/>
+  <g fill="#ff9e6d" opacity=".7">
+    <rect x="200" y="900" width="14" height="34" rx="4" transform="rotate(24 207 917)"/>
+    <rect x="1320" y="760" width="12" height="30" rx="4" transform="rotate(-18 1326 775)"/>
+    <rect x="1040" y="880" width="10" height="26" rx="3" transform="rotate(40 1045 893)"/>
+  </g>
+</svg>

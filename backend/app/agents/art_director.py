@@ -1,6 +1,9 @@
 import logging
+import re
 
 from app.agents.state import AdEngineState, NEUTRAL_OVERRIDES
+from app.agents.badge_engine import apply_badge_engine
+from app.cv_tools.typography_engine import canonical_family_key
 from app.llm.gemini import complete_json, is_live
 
 logger = logging.getLogger(__name__)
@@ -16,6 +19,110 @@ ANGLE_KEYS = [
     "lifestyle_identity",
     "value_comparison",
 ]
+
+# ---------------------------------------------------------------------------
+# Phase-1: Product category → staging archetype mapping
+# ---------------------------------------------------------------------------
+_CATEGORY_KEYWORDS: dict[str, list[str]] = {
+    "beverage": [
+        "drink", "juice", "coffee", "tea", "soda", "water", "beer", "wine",
+        "bottle", "can", "beverage", "smoothie", "shake", "energy", "cola",
+        "whisky", "whiskey", "rum", "vodka", "gin", "kombucha", "tonic",
+    ],
+    "beauty": [
+        "serum", "cream", "lotion", "skincare", "moisturizer", "foundation",
+        "lipstick", "perfume", "fragrance", "makeup", "beauty", "skin", "face",
+        "hair", "nail", "glow", "vitamin", "collagen", "essence", "toner",
+        "sunscreen", "spf", "concealer", "blush", "mascara", "eyeliner",
+    ],
+    "tech": [
+        "phone", "laptop", "computer", "tablet", "earphone", "headphone",
+        "speaker", "camera", "smartwatch", "watch", "gadget", "device",
+        "wireless", "bluetooth", "usb", "charger", "router", "keyboard",
+        "mouse", "monitor", "gpu", "cpu", "drone", "vr", "ar",
+    ],
+    "fashion": [
+        "shoe", "sneaker", "shirt", "jacket", "bag", "handbag", "clothing",
+        "apparel", "wear", "dress", "jeans", "accessory", "cap", "hat",
+        "belt", "wallet", "sunglasses", "glasses",
+    ],
+    "food": [
+        "food", "snack", "chocolate", "candy", "biscuit", "cookie", "cake",
+        "bread", "supplement", "protein", "nutrition", "granola", "cereal",
+        "sauce", "spice", "oil", "honey", "jam",
+    ],
+}
+
+_CATEGORY_ARCHETYPE: dict[str, str] = {
+    "beverage": "dynamic_splash",
+    "beauty":   "pedestal_studio",
+    "tech":     "sandwich_editorial",
+    "fashion":  "sandwich_editorial",
+    "food":     "dynamic_splash",
+    "default":  "pedestal_studio",
+}
+
+# Curated hero words per archetype (deterministic fallback pool)
+_ARCHETYPE_HERO_WORDS: dict[str, list[str]] = {
+    "dynamic_splash":    ["ALIVE", "SURGE", "BURST", "UNLEASH", "FLOW", "RUSH"],
+    "pedestal_studio":   ["PURE", "GLOW", "RISE", "ELITE", "LUXE", "REFINE"],
+    "sandwich_editorial":["BOLD", "ICONIC", "EDGE", "REIGN", "POWER", "DEFINE"],
+    "standard":          [],
+}
+
+# Impactful single words to prefer from a product name
+_HERO_WORD_STOP = {
+    "the", "a", "an", "for", "with", "and", "or", "of", "in", "by",
+    "your", "my", "our", "its", "this", "that", "new", "plus",
+}
+
+
+def _detect_product_category(prod_name: str, prod_desc: str) -> str:
+    """Keyword-match prod_name + first 200 chars of description to a category."""
+    text = (prod_name + " " + prod_desc[:200]).lower()
+    scores: dict[str, int] = {cat: 0 for cat in _CATEGORY_KEYWORDS}
+    for cat, kws in _CATEGORY_KEYWORDS.items():
+        for kw in kws:
+            if re.search(r"\b" + re.escape(kw) + r"\b", text):
+                scores[cat] += 1
+    best = max(scores, key=lambda c: scores[c])
+    return best if scores[best] > 0 else "default"
+
+
+def _resolve_staging_archetype(user_choice: str, prod_name: str, prod_desc: str) -> str:
+    """Return the staging archetype for this run.
+
+    Priority order:
+    1. Explicit user choice (any value that is not empty / "auto").
+    2. Category-based auto-detection.
+    Validated against the known set; unknown strings fall back to "auto".
+    """
+    known = set(_CATEGORY_ARCHETYPE.values()) | {"standard", "auto"}
+    choice = (user_choice or "auto").strip().lower()
+    if choice in known and choice != "auto":
+        return choice
+    # Auto-detect from product category
+    cat = _detect_product_category(prod_name, prod_desc)
+    return _CATEGORY_ARCHETYPE.get(cat, _CATEGORY_ARCHETYPE["default"])
+
+
+def _derive_hero_word(prod_name: str, usp: str, archetype: str) -> str:
+    """Derive a 1-word (max 12 chars) display hook for the behind-product layer.
+
+    Strategy:
+    1. Take the first "interesting" word from the product name (not a stop-word,
+       not a number, at least 4 chars).
+    2. Fallback: first interesting word from the USP.
+    3. Final fallback: category pool word (index 0).
+    """
+    for source in (prod_name, usp):
+        for tok in re.split(r"[\s\-_/]+", source):
+            tok_clean = re.sub(r"[^A-Za-z]", "", tok)
+            if len(tok_clean) >= 4 and tok_clean.lower() not in _HERO_WORD_STOP:
+                return tok_clean.upper()[:12]
+    pool = _ARCHETYPE_HERO_WORDS.get(archetype, [])
+    return pool[0] if pool else "BOLD"
+
 
 
 def _clamp_text(value: str, limit: int) -> str:
@@ -198,4 +305,383 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
     if not state.get("active_variant"):
         state["active_variant"] = "A"
 
+    # EP-15 REQ-15.4 AC2: an explicit CTA wins over every per-angle template.
+    # Clamped (not rejected) to the REQ-3.1 AC3 20-char bound; empty = today.
+    cta_override = _clamp_text(state.get("cta_text") or "", 20)
+    if cta_override:
+        for spec in angles.values():
+            if isinstance(spec, dict):
+                spec["cta_text"] = cta_override
+        variant_a_spec["cta_text"] = cta_override
+        variant_b_spec["cta_text"] = cta_override
+
+    # EP-16 (REQ-16.1/16.2/16.3): resolve exactly one badge per spec and bind
+    # the claim to the existing ``discount_tag`` (clamped ≤25). Deterministic,
+    # offline, never raises; with no EP-16 inputs the per-angle templates stand.
+    apply_badge_engine(state)
+
+    # -----------------------------------------------------------------------
+    # Phase-1: Resolve staging archetype + hero word, stamp into both specs.
+    # -----------------------------------------------------------------------
+    user_arch = str(state.get("staging_archetype") or "auto").strip()
+    resolved_arch = _resolve_staging_archetype(
+        user_arch, prod_name, state.get("product_description", "")
+    )
+    hero_word = _derive_hero_word(
+        prod_name,
+        str(intel.get("core_usp") or ""),
+        resolved_arch,
+    )
+    brand_kit = state.get("brand_kit") or {}
+    brand_name = brand_kit.get("brand_name", "").strip() if isinstance(brand_kit, dict) else ""
+    if brand_name and prod_name:
+        kicker_text = f"{brand_name.upper()} • {prod_name.upper()}"
+    elif prod_name:
+        kicker_text = prod_name.upper()
+    elif brand_name:
+        kicker_text = brand_name.upper()
+    else:
+        kicker_text = "EXCLUSIVE EDITION"
+
+    style_font_map = {
+        "luxury_editorial": "playfair_display",
+        "modern_minimalist": "plus_jakarta_sans",
+        "cyberpunk_futuristic": "jetbrains_mono",
+        "retro_vintage": "playfair_display",
+        "organic_nature": "outfit",
+    }
+    font_family_pref = (
+        canonical_family_key(brand_kit.get("font_family_preference") if isinstance(brand_kit, dict) else None)
+        or style_font_map.get(str(state.get("design_style", "")).lower().strip())
+        or "plus_jakarta_sans"
+    )
+
+    for spec in (variant_a_spec, variant_b_spec):
+        spec["staging_archetype"] = resolved_arch
+        spec["hero_word"]         = hero_word
+        spec["kicker"]            = kicker_text
+        spec["font_family"]       = font_family_pref
+        spec["copy_layout"]       = state.get("copy_layout", "")
+        spec["product_name"]      = prod_name
+    state["staging_archetype"] = resolved_arch
+    logger.info(
+        "Phase-1 staging: archetype=%s hero_word=%s kicker=%s (user_choice=%r)",
+        resolved_arch, hero_word, kicker_text, user_arch,
+    )
+
+    # -----------------------------------------------------------------------
+    # Prompt Architect: Craft master commercial advertising prompts
+    # -----------------------------------------------------------------------
+    offer_obj = state.get("offer_objective", "")
+    custom_directives = state.get("custom_prompt") or state.get("image_prompt", "")
+    campaign_goal = str(state.get("campaign_goal") or "").strip()
+    audience = str(state.get("audience") or "").strip()
+    tone_of_voice = str(state.get("tone_of_voice") or "").strip()
+    image_model = str(state.get("image_model") or "").strip().lower()
+
+    # Creative Director Sidebar Controls
+    poster_type = state.get("poster_type", "")
+    design_style = state.get("design_style", "")
+    color_theme = state.get("color_theme", "")
+    custom_hex = state.get("custom_hex", "")
+    copy_layout = state.get("copy_layout", "")
+    mood_tags = state.get("mood_tags") or []
+    aspect_ratio = state.get("aspect_ratio", "")
+
+    # Check if a user reference image is available (raw user upload or clean cutout)
+    has_ref_image = bool(
+        state.get("raw_image_paths")
+        or state.get("raw_image_path")
+        or state.get("clean_image_paths")
+        or state.get("clean_image_path")
+    )
+    is_google_flow = any(m in image_model for m in ["google/flow", "google-flow", "flow.google"])
+    is_full_poster = is_google_flow or bool(has_ref_image and state.get("full_poster", True))
+
+    prompt_a = _craft_commercial_image_prompt(
+        prod_name,
+        state.get("product_description", ""),
+        intel,
+        palette,
+        resolved_arch,
+        variant_a_spec.get("headline", ""),
+        variant_a_spec.get("subtext", ""),
+        offer_obj=offer_obj,
+        custom_directives=custom_directives,
+        campaign_goal=campaign_goal,
+        audience=audience,
+        tone_of_voice=tone_of_voice,
+        is_full_poster=is_full_poster,
+        has_image_reference=has_ref_image,
+        poster_type=poster_type,
+        design_style=design_style,
+        color_theme=color_theme,
+        custom_hex=custom_hex,
+        copy_layout=copy_layout,
+        mood_tags=mood_tags,
+        aspect_ratio=aspect_ratio,
+    )
+    prompt_b = _craft_commercial_image_prompt(
+        prod_name,
+        state.get("product_description", ""),
+        intel,
+        palette,
+        resolved_arch,
+        variant_b_spec.get("headline", ""),
+        variant_b_spec.get("subtext", ""),
+        offer_obj=offer_obj,
+        custom_directives=custom_directives,
+        campaign_goal=campaign_goal,
+        audience=audience,
+        tone_of_voice=tone_of_voice,
+        is_full_poster=is_full_poster,
+        has_image_reference=has_ref_image,
+        poster_type=poster_type,
+        design_style=design_style,
+        color_theme=color_theme,
+        custom_hex=custom_hex,
+        copy_layout=copy_layout,
+        mood_tags=mood_tags,
+        aspect_ratio=aspect_ratio,
+    )
+    variant_a_spec["image_prompt"] = prompt_a
+    variant_b_spec["image_prompt"] = prompt_b
+
+    active_var = state.get("active_variant", "A")
+    state["image_prompt"] = prompt_a if active_var == "A" else prompt_b
+    logger.info("Crafted commercial image prompt: %.90s...", state["image_prompt"])
+
     return state
+
+
+def compile_prompt_from_sidebar_inputs(
+    prod_name: str,
+    prod_desc: str = "",
+    offer_obj: str = "",
+    poster_type: str = "",
+    design_style: str = "",
+    color_theme: str = "",
+    custom_hex: str = "",
+    copy_layout: str = "",
+    mood_tags: list[str] | str = "",
+    aspect_ratio: str = "",
+    archetype: str = "auto",
+    custom_directives: str = "",
+    has_image_reference: bool = False,
+) -> str:
+    """Compiles all UI fields and user inputs into the Generalized Master Prompt Template.
+
+    Structured Template:
+    A commercial advertising poster for {product_name} featuring bold graphic design typography reading "{headline}".
+
+    • Headline & Typography (Rendered on Poster):
+      Prominently features large, bold, beautifully-typeset display typography with the headline text "{headline}"
+      and product name "{product_name}" integrated into the {typography_layout} of the poster composition.
+
+    • Subject & Visual Staging:
+      Featuring {product_name}. {description_and_usp} Arranged according to {visual_staging_archetype}.
+
+    • Style & Art Direction:
+      {style} commercial advertising poster aesthetic, creative graphic design layout.
+
+    • Color Palette & Mood:
+      Color scheme focused on {color_palette}. Overall atmosphere is {mood_and_vibe}.
+
+    • Output Specifications:
+      Aspect ratio {aspect_ratio}, ultra-high resolution, 8k.
+    """
+    # 0. If user directives already contain an assembled master prompt, preserve as-is
+    if custom_directives and "• Primary Subject & Composition:" in custom_directives:
+        return custom_directives.strip()
+
+    # 1. Purpose
+    type_clean = (poster_type or "").strip().lower()
+    type_map = {
+        "commercial_product": "commercial product advertisement",
+        "event_announcement": "event announcement",
+        "brand_campaign": "brand campaign",
+        "editorial_showcase": "high-fashion editorial showcase",
+    }
+    if type_clean in type_map:
+        purpose = type_map[type_clean]
+    elif type_clean:
+        purpose = type_clean.replace("_", " ")
+    else:
+        purpose = "commercial product advertisement"
+
+    # 2. Product Name (Header & Primary Subject)
+    name_clean = (prod_name or "").strip()
+    if not name_clean:
+        name_clean = "the featured commercial product"
+
+    if has_image_reference:
+        subject_name = f"{name_clean} (using the uploaded reference product photo as the hero centerpiece)"
+    else:
+        subject_name = name_clean
+
+    # 3. Description & USP
+    desc_clean = (prod_desc or "").strip().rstrip(". ")
+    if desc_clean:
+        description_and_usp = f"{desc_clean}."
+    else:
+        description_and_usp = "Engineered with premium craftsmanship, distinctive design, and superior commercial appeal."
+
+    # 4. Visual Staging Archetype
+    arch = (archetype or "").strip().lower()
+    staging_map = {
+        "pedestal_studio": "pedestal studio staging with luxury 3D geometric plinths and dramatic rim lighting",
+        "dynamic_splash": "dynamic splash staging with suspended liquid droplets and energetic high-speed action",
+        "sandwich_editorial": "editorial sandwich staging with floating dimensional layers and theatrical spotlighting",
+        "standard": "sleek minimalist staging with clean balanced studio elevation",
+    }
+    if arch in staging_map:
+        visual_staging_archetype = staging_map[arch]
+    elif arch and arch != "auto":
+        visual_staging_archetype = f"{arch.replace('_', ' ')} staging"
+    else:
+        visual_staging_archetype = "pedestal studio staging with luxury 3D geometric plinths and dramatic rim lighting"
+
+    # 5. Prompt Directives (User fine-tune inputs + studio precision)
+    directives_clean = (custom_directives or "").strip().rstrip("., ")
+    if directives_clean:
+        prompt_directives = f"{directives_clean}, razor-sharp focus, and atmospheric depth"
+    else:
+        prompt_directives = "pristine commercial studio lighting, razor-sharp focus, and atmospheric depth"
+
+    # 6. Style & Art Direction
+    style_clean = (design_style or "").strip().lower()
+    style_map = {
+        "modern_minimalist": "Modern Minimalist",
+        "luxury_editorial": "Luxury Editorial",
+        "cyberpunk_futuristic": "Cyberpunk Futuristic",
+        "organic_nature": "Organic Nature",
+        "retro_vintage": "Retro Vintage",
+    }
+    if style_clean in style_map:
+        style = style_map[style_clean]
+    elif style_clean:
+        style = style_clean.replace("_", " ").title()
+    else:
+        style = "Modern Commercial"
+
+    # 7. Color Palette & Mood
+    color_clean = (color_theme or "").strip().lower()
+    color_map = {
+        "dark_moody_gold": "deep obsidian black with luminous warm gold rim lights and specular highlights",
+        "monochrome_neon": "high-contrast monochrome with electric neon accent illumination",
+        "warm_earthy": "warm terracotta, sage green, sand, and rich earthy clay",
+        "vibrant_pastel": "soft aesthetic pastels of gentle lavender, peach, and mint",
+        "electric_vibrant": "electric vibrant cyan, magenta, and saturated dynamic energy",
+    }
+    color_palette = color_map.get(color_clean, color_clean.replace("_", " ") if color_clean else "")
+    hex_clean = (custom_hex or "").strip()
+    if hex_clean:
+        if color_palette:
+            color_palette = f"{color_palette} and custom brand accent {hex_clean}"
+        else:
+            color_palette = f"custom brand palette featuring {hex_clean} accent illumination"
+    if not color_palette:
+        color_palette = "harmonious commercial palette with complementary tonal balance"
+
+    # 8. Mood & Vibe
+    tags_list: list[str] = []
+    if isinstance(mood_tags, list):
+        tags_list = [str(t).strip() for t in mood_tags if str(t).strip()]
+    elif isinstance(mood_tags, str) and mood_tags.strip():
+        tags_list = [t.strip() for t in mood_tags.split(",") if t.strip()]
+
+    if tags_list:
+        mood_and_vibe = ", ".join(t.capitalize() for t in tags_list)
+    else:
+        mood_and_vibe = "Sophisticated, Premium, and Confident"
+
+    # 9. Typography Layout & Negative Space
+    layout_clean = (copy_layout or "").strip().lower()
+    layout_map = {
+        "top_header": "top header zone",
+        "bottom_banner": "bottom banner third",
+        "split_side": "split side margin",
+        "centered_hero": "perimeter surrounding the centered hero",
+        "open_minimal": "wide open canvas perimeter",
+    }
+    if layout_clean in layout_map:
+        typography_layout = layout_map[layout_clean]
+    elif layout_clean:
+        typography_layout = layout_clean.replace("_", " ")
+    else:
+        typography_layout = "top header zone"
+
+    # 10. Offer Objective / Headline
+    offer_clean = (offer_obj or "").strip().rstrip(". ")
+    if not offer_clean:
+        offer_clean = f"INTRODUCING {name_clean.upper()}" if name_clean != "the featured commercial product" else "NEW ARRIVAL"
+
+    # 11. Aspect Ratio
+    aspect_clean = (aspect_ratio or "").strip()
+    if not aspect_clean:
+        aspect_clean = "1:1"
+
+    # Assemble structured Master Prompt Template with Typography front-loaded
+    return (
+        f"A commercial advertising poster for {name_clean} featuring bold graphic design typography reading \"{offer_clean}\".\n\n"
+        f"• Headline & Typography (Rendered on Poster):\n"
+        f"  Prominently features large, bold, beautifully-typeset display typography with the headline text \"{offer_clean}\" "
+        f"and product name \"{name_clean}\" integrated into the {typography_layout} of the poster composition, "
+        f"designed with high contrast and professional graphic poster typography.\n\n"
+        f"• Subject & Visual Staging:\n"
+        f"  Featuring {subject_name}. {description_and_usp} "
+        f"Arranged according to {visual_staging_archetype}, staged with {prompt_directives}.\n\n"
+        f"• Style & Art Direction:\n"
+        f"  {style} commercial advertising poster aesthetic, creative graphic design layout, hyper-detailed textures, clean studio lighting.\n\n"
+        f"• Color Palette & Mood:\n"
+        f"  Color scheme focused on {color_palette}. Overall atmosphere is {mood_and_vibe}.\n\n"
+        f"• Output Specifications:\n"
+        f"  Aspect ratio {aspect_clean}, ultra-high resolution, 8k. A complete, print-ready commercial advertising poster with integrated typography."
+    )
+
+
+def _craft_commercial_image_prompt(
+    prod_name: str,
+    prod_desc: str,
+    intel: dict,
+    palette: dict,
+    archetype: str,
+    headline: str = "",
+    subtext: str = "",
+    offer_obj: str = "",
+    custom_directives: str = "",
+    campaign_goal: str = "",
+    audience: str = "",
+    tone_of_voice: str = "",
+    is_full_poster: bool = True,
+    has_image_reference: bool = False,
+    poster_type: str = "",
+    design_style: str = "",
+    color_theme: str = "",
+    custom_hex: str = "",
+    copy_layout: str = "",
+    mood_tags: list[str] | str = "",
+    aspect_ratio: str = "",
+) -> str:
+    """Delegates to compile_prompt_from_sidebar_inputs using the active sidebar parameters."""
+    offer_combined = offer_obj or campaign_goal or headline
+    desc_combined = prod_desc or intel.get("core_usp", "") or subtext
+    effective_custom_hex = custom_hex or (palette.get("accent_hex") if not color_theme else "")
+    effective_mood = mood_tags if mood_tags else (tone_of_voice or intel.get("brand_tone", ""))
+
+    return compile_prompt_from_sidebar_inputs(
+        prod_name=prod_name,
+        prod_desc=desc_combined,
+        offer_obj=offer_combined,
+        poster_type=poster_type,
+        design_style=design_style,
+        color_theme=color_theme,
+        custom_hex=effective_custom_hex or "",
+        copy_layout=copy_layout,
+        mood_tags=effective_mood,
+        aspect_ratio=aspect_ratio,
+        archetype=archetype,
+        custom_directives=custom_directives,
+        has_image_reference=has_image_reference,
+    )
+

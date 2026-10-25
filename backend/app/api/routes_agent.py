@@ -38,7 +38,7 @@ from typing import AsyncIterator
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from app.agents.orchestrator import build_ad_engine_graph
 from app.api.routes import _load_brand_kit_or_404, _write_run_manifest
@@ -75,6 +75,57 @@ class AgentChatRequest(BaseModel):
     active_variant: str = "A"
     brand_id: str = ""
     ratios: list[str] | None = None
+    # EP-16 (REQ-15.1/15.2/15.4): optional offer/price signals for the badge
+    # engine. Additive and optional; absent → today's per-angle discount_tag.
+    campaign_goal: str = ""
+    discount_percent: float | None = None
+    price_text: str = ""
+    price_was: str = ""
+    price_now: str = ""
+    region: str = ""
+    locale: str = ""
+    # EP-15 (REQ-15.2/15.3/15.4/15.6): optional structured brief inputs.
+    # Additive and optional; absent/empty reproduces today's behavior.
+    audience: str = ""
+    tone_of_voice: str = ""
+    cta_text: str = ""
+    design_archetype: str = ""
+    disclaimer_text: str = ""
+    require_logo: bool = False
+    # EP-17 (REQ-17.1 AC1): optional staged-scene factor
+    # ``{"family": "Studio", "framing": "straight-on"}``. Absent/unresolvable
+    # degrades to today's grounded cut-out; it never fails the run (AC5).
+    scene: dict | None = None
+    staging_archetype: str = "auto"
+    use_ai_image: bool = True
+    image_prompt: str = ""
+    image_model: str = "google/flow"
+    poster_type: str = ""
+    design_style: str = ""
+    color_theme: str = ""
+    custom_hex: str = ""
+    copy_layout: str = ""
+    mood_tags: list[str] = []
+    aspect_ratio: str = ""
+
+    @field_validator("design_archetype")
+    @classmethod
+    def _validate_design_archetype(cls, value: str) -> str:
+        """Normalize the REQ-4.3 selector; unknown non-empty values are 422.
+
+        Accepts the PRD labels ("Clean D2C Modern"), their kebab/snake forms and
+        the stable snake keys. An ambiguous/unknown label is rejected rather
+        than silently guessed.
+        """
+        from app.render.decision import normalize_archetype
+
+        normalized = normalize_archetype(value)
+        if value and value.strip() and not normalized:
+            raise ValueError(
+                "design_archetype must be one of: clean_d2c_modern, "
+                "luxury_editorial, high_impact_retail, neo_brutalist"
+            )
+        return normalized
 
 
 def _fold_brief(req: AgentChatRequest) -> tuple[str, str]:
@@ -185,6 +236,40 @@ async def agent_chat(req: AgentChatRequest):
         "self_correction_applied": [],
         "llm_mode": llm_mode,
         "session_id": session_id,
+        # Input spec #20: the ratio selection reaches the canvas builder.
+        "ratios": ratios,
+        # EP-16: optional offer/price signals for the badge engine.
+        "campaign_goal": req.campaign_goal,
+        "discount_percent": req.discount_percent,
+        "price_text": req.price_text,
+        "price_was": req.price_was,
+        "price_now": req.price_now,
+        "region": req.region,
+        "locale": req.locale,
+        # EP-15: optional structured brief inputs (absent/empty = today).
+        "audience": req.audience,
+        "tone_of_voice": req.tone_of_voice,
+        "cta_text": req.cta_text,
+        "design_archetype": req.design_archetype,
+        "disclaimer_text": req.disclaimer_text,
+        "require_logo": req.require_logo,
+        # EP-17: optional staged-scene factor (None = today's render).
+        "scene": req.scene,
+        # Prompt Architect & Staging archetype
+        "staging_archetype": getattr(req, "staging_archetype", "auto"),
+        "use_ai_image": getattr(req, "use_ai_image", True),
+        "image_prompt": getattr(req, "image_prompt", ""),
+        "image_model": getattr(req, "image_model", "google/flow") or "google/flow",
+        "poster_type": req.poster_type,
+        "design_style": req.design_style,
+        "color_theme": req.color_theme,
+        "custom_hex": req.custom_hex,
+        "copy_layout": req.copy_layout,
+        "mood_tags": req.mood_tags,
+        "aspect_ratio": req.aspect_ratio,
+        # NOTE: no second "ratios" key here — the ratio selection is set once
+        # above (§ Input spec #20). A duplicate literal silently overwrote it
+        # with [aspect_ratio] and unrequested canonical ratios rendered.
     }
 
     emitter = RunEmitter(run_id)

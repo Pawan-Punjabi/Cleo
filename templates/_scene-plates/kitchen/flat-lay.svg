@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1600" viewBox="0 0 1600 1600">
+  <defs>
+    <linearGradient id="wood" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#b98050"/><stop offset="1" stop-color="#95613a"/>
+    </linearGradient>
+    <radialGradient id="key" cx="62%" cy="24%" r="80%">
+      <stop offset="0" stop-color="#fff3e0" stop-opacity=".5"/><stop offset="1" stop-color="#fff3e0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="corner" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#5f3d22" stop-opacity=".3"/><stop offset="1" stop-color="#5f3d22" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="1600" fill="#a9713f"/>
+  <g stroke="#8a5a30" stroke-width="5" opacity=".55">
+    <path d="M0 200h1600M0 470h1600M0 740h1600M0 1010h1600M0 1280h1600"/>
+  </g>
+  <g stroke="#c08a58" stroke-width="2" opacity=".35">
+    <path d="M120 0v1600M520 0v1600M960 0v1600M1400 0v1600"/>
+  </g>
+  <rect x="980" y="1080" width="520" height="380" rx="26" fill="#e9dcc4" opacity=".9"/>
+  <rect x="1010" y="1110" width="460" height="320" rx="14" fill="#f4ead8"/>
+  <ellipse cx="260" cy="1310" rx="190" ry="150" fill="url(#corner)"/>
+  <circle cx="230" cy="1290" r="120" fill="#c9b492" opacity=".9"/>
+  <circle cx="230" cy="1290" r="86" fill="#b39d79"/>
+  <path d="M300 300c70-40 150-30 200 30-80 24-150 14-200-30z" fill="#7f9a5e" opacity=".85"/>
+  <rect width="1600" height="1600" fill="url(#key)"/>
+</svg>

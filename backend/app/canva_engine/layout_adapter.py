@@ -7,6 +7,19 @@ from PIL import Image
 from app.cv_tools.collision_math import check_aabb_intersection, check_platform_safe_zones
 from app.cv_tools.typography_engine import canonical_family_key
 
+# ---------------------------------------------------------------------------
+# Phase-1 staging: known archetype identifiers.
+# ---------------------------------------------------------------------------
+_STAGING_ARCHETYPES = frozenset({
+    "sandwich_editorial",
+    "pedestal_studio",
+    "dynamic_splash",
+})
+
+# EP-15 REQ-15.6: per-campaign disclaimer override, clamped to the same bound
+# the brand-kit API enforces (routes_brand._MAX_DISCLAIMER_CHARS).
+DISCLAIMER_LIMIT = 300
+
 
 def _apply_layout_overrides(layout: dict, variant_spec: dict, aspect_ratio: str) -> dict:
     """Apply the closed-loop ``layout_overrides`` actuator dict (REQ-5.3 AC2).
@@ -60,9 +73,14 @@ def _apply_layout_overrides(layout: dict, variant_spec: dict, aspect_ratio: str)
 def get_aspect_ratio_dimensions(aspect_ratio: str) -> tuple[int, int]:
     mapping = {
         "1:1": (1080, 1080),
+        "4:3": (1440, 1080),
+        "3:4": (1080, 1440),
+        "4:5": (1080, 1350),
         "9:16": (1080, 1920),
         "16:9": (1920, 1080),
-        "A4": (1240, 1754)
+        "2:3": (1080, 1620),
+        "11:17": (1100, 1700),
+        "A4": (1240, 1754),
     }
     return mapping.get(aspect_ratio, (1080, 1080))
 
@@ -71,6 +89,9 @@ def adapt_layout_for_aspect_ratio(
     aspect_ratio: str,
     product_bbox: dict,
     brand_kit: dict | None = None,
+    *,
+    disclaimer_text: str | None = None,
+    require_logo: bool = False,
 ) -> dict:
     """
     Dynamically repositions product, text, badges, and background elements
@@ -79,33 +100,53 @@ def adapt_layout_for_aspect_ratio(
     canvas_w, canvas_h = get_aspect_ratio_dimensions(aspect_ratio)
     gaze_dir = product_bbox.get("gaze_direction", "center")
     
+    headline_str = str(variant_spec.get("headline") or "").strip()
+    subtext_str = str(variant_spec.get("subtext") or "").strip()
+    if subtext_str and headline_str and subtext_str.lower() == headline_str.lower():
+        subtext_str = "Engineered for peak performance & style."
+
+    kicker_str = str(variant_spec.get("kicker") or "").strip().upper()
+    font_family = variant_spec.get("font_family", "plus_jakarta_sans")
+    copy_layout = str(variant_spec.get("copy_layout") or "").strip().lower()
+
+    text_color = variant_spec.get("text_color") or "#ffffff"
+    accent_color = variant_spec.get("accent_color") or "#38bdf8"
+    bg_gradient = variant_spec.get("bg_gradient") or ["#0f172a", "#1e293b"]
+    cta_text = str(variant_spec.get("cta_text") or "SHOP NOW").strip()
+    discount_tag = str(variant_spec.get("discount_tag") or "SPECIAL OFFER").strip()
+
     elements = []
     
     if aspect_ratio == "1:1":
         # Square: Side-by-side or stacked central layout
         if gaze_dir == "left":
             # Headline on left, Product on right
-            elements.append({
+            headline_dict = {
                 "id": "headline",
                 "type": "headline",
-                "text": variant_spec["headline"],
+                "text": headline_str,
                 "x": int(canvas_w * 0.08),
                 "y": int(canvas_h * 0.18),
                 "w": int(canvas_w * 0.45),
                 "h": int(canvas_h * 0.22),
                 "font_size": 48,
-                "color": variant_spec["text_color"]
-            })
+                "color": text_color,
+                "font_family": font_family,
+            }
+            if kicker_str:
+                headline_dict["kicker"] = kicker_str
+            elements.append(headline_dict)
             elements.append({
                 "id": "subtext",
                 "type": "subtext",
-                "text": variant_spec["subtext"],
+                "text": subtext_str,
                 "x": int(canvas_w * 0.08),
                 "y": int(canvas_h * 0.42),
                 "w": int(canvas_w * 0.45),
                 "h": int(canvas_h * 0.15),
                 "font_size": 24,
-                "color": variant_spec["accent_color"]
+                "color": accent_color,
+                "font_family": font_family,
             })
             elements.append({
                 "id": "product",
@@ -125,52 +166,57 @@ def adapt_layout_for_aspect_ratio(
                 "w": int(canvas_w * 0.45),
                 "h": int(canvas_h * 0.55)
             })
-            elements.append({
+            headline_dict = {
                 "id": "headline",
                 "type": "headline",
-                "text": variant_spec["headline"],
+                "text": headline_str,
                 "x": int(canvas_w * 0.52),
                 "y": int(canvas_h * 0.22),
                 "w": int(canvas_w * 0.40),
                 "h": int(canvas_h * 0.22),
                 "font_size": 48,
-                "color": variant_spec["text_color"]
-            })
+                "color": text_color,
+                "font_family": font_family,
+            }
+            if kicker_str:
+                headline_dict["kicker"] = kicker_str
+            elements.append(headline_dict)
             elements.append({
                 "id": "subtext",
                 "type": "subtext",
-                "text": variant_spec["subtext"],
+                "text": subtext_str,
                 "x": int(canvas_w * 0.52),
                 "y": int(canvas_h * 0.45),
                 "w": int(canvas_w * 0.40),
                 "h": int(canvas_h * 0.15),
                 "font_size": 24,
-                "color": variant_spec["accent_color"]
+                "color": accent_color,
+                "font_family": font_family,
             })
 
         # Discount badge
         elements.append({
             "id": "badge",
             "type": "badge",
-            "text": variant_spec["discount_tag"],
+            "text": discount_tag,
             "x": int(canvas_w * 0.08),
             "y": int(canvas_h * 0.75),
             "w": int(canvas_w * 0.30),
             "h": int(canvas_h * 0.08),
-            "bg_color": variant_spec["accent_color"],
+            "bg_color": accent_color,
             "color": "#ffffff"
         })
         # CTA Button
         elements.append({
             "id": "cta",
             "type": "cta",
-            "text": variant_spec["cta_text"],
+            "text": cta_text,
             "x": int(canvas_w * 0.52),
             "y": int(canvas_h * 0.75),
             "w": int(canvas_w * 0.40),
             "h": int(canvas_h * 0.09),
-            "bg_color": variant_spec["text_color"],
-            "color": variant_spec["bg_gradient"][0]
+            "bg_color": text_color,
+            "color": bg_gradient[0]
         })
         # Legal disclaimer
         elements.append({
@@ -182,32 +228,38 @@ def adapt_layout_for_aspect_ratio(
             "w": int(canvas_w * 0.84),
             "h": int(canvas_h * 0.04),
             "font_size": 12,
-            "color": "#94a3b8"
+            "color": "#94a3b8",
+            "font_family": font_family,
         })
 
     elif aspect_ratio == "9:16":
         # Story / Reels Vertical layout (Stacked with top header safe margin & bottom CTA safe margin)
-        elements.append({
+        headline_dict = {
             "id": "headline",
             "type": "headline",
-            "text": variant_spec["headline"],
+            "text": headline_str,
             "x": int(canvas_w * 0.10),
             "y": int(canvas_h * 0.16),
             "w": int(canvas_w * 0.80),
             "h": int(canvas_h * 0.14),
             "font_size": 56,
-            "color": variant_spec["text_color"]
-        })
+            "color": text_color,
+            "font_family": font_family,
+        }
+        if kicker_str:
+            headline_dict["kicker"] = kicker_str
+        elements.append(headline_dict)
         elements.append({
             "id": "subtext",
             "type": "subtext",
-            "text": variant_spec["subtext"],
+            "text": subtext_str,
             "x": int(canvas_w * 0.10),
             "y": int(canvas_h * 0.30),
             "w": int(canvas_w * 0.80),
             "h": int(canvas_h * 0.08),
             "font_size": 28,
-            "color": variant_spec["accent_color"]
+            "color": accent_color,
+            "font_family": font_family,
         })
         elements.append({
             "id": "product",
@@ -220,24 +272,24 @@ def adapt_layout_for_aspect_ratio(
         elements.append({
             "id": "badge",
             "type": "badge",
-            "text": variant_spec["discount_tag"],
+            "text": discount_tag,
             "x": int(canvas_w * 0.10),
             "y": int(canvas_h * 0.73),
             "w": int(canvas_w * 0.35),
             "h": int(canvas_h * 0.05),
-            "bg_color": variant_spec["accent_color"],
+            "bg_color": accent_color,
             "color": "#ffffff"
         })
         elements.append({
             "id": "cta",
             "type": "cta",
-            "text": variant_spec["cta_text"],
+            "text": cta_text,
             "x": int(canvas_w * 0.48),
             "y": int(canvas_h * 0.73),
             "w": int(canvas_w * 0.34),
             "h": int(canvas_h * 0.05),
-            "bg_color": variant_spec["text_color"],
-            "color": variant_spec["bg_gradient"][0]
+            "bg_color": text_color,
+            "color": bg_gradient[0]
         })
         elements.append({
             "id": "disclaimer",
@@ -248,32 +300,38 @@ def adapt_layout_for_aspect_ratio(
             "w": int(canvas_w * 0.72),
             "h": int(canvas_h * 0.02),
             "font_size": 12,
-            "color": "#94a3b8"
+            "color": "#94a3b8",
+            "font_family": font_family,
         })
 
-    elif aspect_ratio == "16:9":
+    elif aspect_ratio in ("16:9", "4:3"):
         # Landscape Web Banner (Horizontal Spread)
-        elements.append({
+        headline_dict = {
             "id": "headline",
             "type": "headline",
-            "text": variant_spec["headline"],
+            "text": headline_str,
             "x": int(canvas_w * 0.06),
             "y": int(canvas_h * 0.20),
             "w": int(canvas_w * 0.50),
             "h": int(canvas_h * 0.25),
             "font_size": 44,
-            "color": variant_spec["text_color"]
-        })
+            "color": text_color,
+            "font_family": font_family,
+        }
+        if kicker_str:
+            headline_dict["kicker"] = kicker_str
+        elements.append(headline_dict)
         elements.append({
             "id": "subtext",
             "type": "subtext",
-            "text": variant_spec["subtext"],
+            "text": subtext_str,
             "x": int(canvas_w * 0.06),
             "y": int(canvas_h * 0.46),
             "w": int(canvas_w * 0.50),
             "h": int(canvas_h * 0.15),
             "font_size": 22,
-            "color": variant_spec["accent_color"]
+            "color": accent_color,
+            "font_family": font_family,
         })
         elements.append({
             "id": "product",
@@ -286,24 +344,24 @@ def adapt_layout_for_aspect_ratio(
         elements.append({
             "id": "badge",
             "type": "badge",
-            "text": variant_spec["discount_tag"],
+            "text": discount_tag,
             "x": int(canvas_w * 0.06),
             "y": int(canvas_h * 0.68),
             "w": int(canvas_w * 0.22),
             "h": int(canvas_h * 0.12),
-            "bg_color": variant_spec["accent_color"],
+            "bg_color": accent_color,
             "color": "#ffffff"
         })
         elements.append({
             "id": "cta",
             "type": "cta",
-            "text": variant_spec["cta_text"],
+            "text": cta_text,
             "x": int(canvas_w * 0.30),
             "y": int(canvas_h * 0.68),
             "w": int(canvas_w * 0.26),
             "h": int(canvas_h * 0.12),
-            "bg_color": variant_spec["text_color"],
-            "color": variant_spec["bg_gradient"][0]
+            "bg_color": text_color,
+            "color": bg_gradient[0]
         })
         elements.append({
             "id": "disclaimer",
@@ -314,22 +372,27 @@ def adapt_layout_for_aspect_ratio(
             "w": int(canvas_w * 0.50),
             "h": int(canvas_h * 0.05),
             "font_size": 12,
-            "color": "#94a3b8"
+            "color": "#94a3b8",
+            "font_family": font_family,
         })
 
     else:
-        # A4 Print (Portrait high-res poster)
-        elements.append({
+        # A4 Print / Portrait (and 4:5, 2:3, 11:17)
+        headline_dict = {
             "id": "headline",
             "type": "headline",
-            "text": variant_spec["headline"],
+            "text": headline_str,
             "x": int(canvas_w * 0.08),
             "y": int(canvas_h * 0.12),
             "w": int(canvas_w * 0.84),
             "h": int(canvas_h * 0.12),
             "font_size": 52,
-            "color": variant_spec["text_color"]
-        })
+            "color": text_color,
+            "font_family": font_family,
+        }
+        if kicker_str:
+            headline_dict["kicker"] = kicker_str
+        elements.append(headline_dict)
         elements.append({
             "id": "product",
             "type": "product",
@@ -341,35 +404,36 @@ def adapt_layout_for_aspect_ratio(
         elements.append({
             "id": "subtext",
             "type": "subtext",
-            "text": variant_spec["subtext"],
+            "text": subtext_str,
             "x": int(canvas_w * 0.08),
             "y": int(canvas_h * 0.70),
             "w": int(canvas_w * 0.84),
             "h": int(canvas_h * 0.08),
             "font_size": 26,
-            "color": variant_spec["accent_color"]
+            "color": accent_color,
+            "font_family": font_family,
         })
         elements.append({
             "id": "badge",
             "type": "badge",
-            "text": variant_spec["discount_tag"],
+            "text": discount_tag,
             "x": int(canvas_w * 0.08),
             "y": int(canvas_h * 0.80),
             "w": int(canvas_w * 0.40),
             "h": int(canvas_h * 0.06),
-            "bg_color": variant_spec["accent_color"],
+            "bg_color": accent_color,
             "color": "#ffffff"
         })
         elements.append({
             "id": "cta",
             "type": "cta",
-            "text": variant_spec["cta_text"],
+            "text": cta_text,
             "x": int(canvas_w * 0.52),
             "y": int(canvas_h * 0.80),
             "w": int(canvas_w * 0.40),
             "h": int(canvas_h * 0.06),
-            "bg_color": variant_spec["text_color"],
-            "color": variant_spec["bg_gradient"][0]
+            "bg_color": text_color,
+            "color": bg_gradient[0]
         })
         elements.append({
             "id": "disclaimer",
@@ -380,20 +444,55 @@ def adapt_layout_for_aspect_ratio(
             "w": int(canvas_w * 0.84),
             "h": int(canvas_h * 0.04),
             "font_size": 12,
-            "color": "#94a3b8"
+            "color": "#94a3b8",
+            "font_family": font_family,
         })
+
+    # Apply bottom_banner layout adaptation if explicitly chosen
+    if copy_layout == "bottom_banner":
+        for el in elements:
+            el_type = el.get("type")
+            if el_type == "headline":
+                el["y"] = int(canvas_h * 0.59)
+                el["x"] = int(canvas_w * 0.08)
+                el["w"] = int(canvas_w * 0.84)
+            elif el_type == "subtext":
+                el["y"] = int(canvas_h * 0.72)
+                el["x"] = int(canvas_w * 0.08)
+                el["w"] = int(canvas_w * 0.84)
+            elif el_type == "badge":
+                el["y"] = int(canvas_h * 0.82)
+                el["x"] = int(canvas_w * 0.08)
+            elif el_type == "cta":
+                el["y"] = int(canvas_h * 0.82)
+                el["x"] = int(canvas_w * 0.52)
+            elif el_type == "disclaimer":
+                el["y"] = int(canvas_h * 0.92)
+            elif el_type == "product":
+                el["y"] = int(canvas_h * 0.08)
+                el["h"] = int(canvas_h * 0.44)
+
+    # Ensure all elements have font_family stamped
+    for el in elements:
+        if "font_family" not in el:
+            el["font_family"] = font_family
 
     layout_dict = _apply_layout_overrides(
         {
             "aspect_ratio": aspect_ratio,
             "width": canvas_w,
             "height": canvas_h,
-            "background_gradient": variant_spec["bg_gradient"],
+            "background_gradient": bg_gradient,
             "elements": elements,
+            "copy_layout": copy_layout,
         },
         variant_spec,
         aspect_ratio,
     )
+
+    # Phase-1: insert depth staging elements (spotlight / behind_headline / podium)
+    # BEFORE the product element so the renderer draws them underneath it.
+    _inject_staging_elements(layout_dict["elements"], variant_spec, canvas_w, canvas_h)
 
     if brand_kit:
         # Order of operations (ARCH §8.1): overrides (above) -> brand stamp
@@ -401,9 +500,28 @@ def adapt_layout_for_aspect_ratio(
         # actuator-moved headline is respected and never displaced by the
         # watermark.
         _stamp_brand_kit(layout_dict, brand_kit)
-        _place_logo(layout_dict, brand_kit, aspect_ratio)
+        _place_logo(layout_dict, brand_kit, aspect_ratio, required=require_logo)
+
+    # EP-15 REQ-15.6 AC2: the campaign disclaimer wins over the brand kit's
+    # default (applied after the stamp so it cannot be overwritten).
+    _apply_disclaimer_override(layout_dict, disclaimer_text)
 
     return layout_dict
+
+
+def _apply_disclaimer_override(layout: dict, disclaimer_text: str | None) -> None:
+    """Pin an explicit per-campaign disclaimer to every disclaimer element.
+
+    ``None``/blank is a no-op, so absent input preserves the per-ratio default
+    (unbranded) or the brand kit's ``default_disclaimer`` (branded).
+    """
+    value = str(disclaimer_text or "").strip()
+    if not value:
+        return
+    value = value[:DISCLAIMER_LIMIT].rstrip()
+    for el in layout.get("elements", []):
+        if el.get("type") == "disclaimer":
+            el["text"] = value
 
 
 def _stamp_brand_kit(layout: dict, brand_kit: dict) -> None:
@@ -423,8 +541,19 @@ def _stamp_brand_kit(layout: dict, brand_kit: dict) -> None:
             el["font_family"] = font_key
 
 
-def _place_logo(layout: dict, brand_kit: dict, aspect_ratio: str) -> None:
+def _place_logo(
+    layout: dict,
+    brand_kit: dict,
+    aspect_ratio: str,
+    *,
+    required: bool = False,
+) -> None:
     """Watermark placement ladder (REQ-9.2, ARCH §8.1).
+
+    ``required`` is the EP-15 REQ-15.6 ``require_logo`` signal. Today the pass
+    already runs whenever a kit carries a ``logo_path``; the flag therefore
+    only documents the caller's intent (there is no logo asset to place without
+    a kit, so an unbranded run still renders no logo).
 
     Scale s = min(0.12·W/nat_w, 0.06·H/nat_h) — uniform, smaller logos are
     never upscaled. Candidates top-left → top-right inside the safe box (+
@@ -503,3 +632,119 @@ def _place_logo(layout: dict, brand_kit: dict, aspect_ratio: str) -> None:
     # Ladder: full scale TL → TR, then 50% TL → TR, else skip.
     if not _try(full_w, full_h):
         _try(max(1, full_w // 2), max(1, full_h // 2))
+
+
+# ---------------------------------------------------------------------------
+# Phase-1: Multi-layer depth staging injector
+# ---------------------------------------------------------------------------
+
+def _inject_staging_elements(
+    elements: list,
+    variant_spec: dict,
+    canvas_w: int,
+    canvas_h: int,
+) -> None:
+    """Insert staging depth-layer elements into ``elements`` in-place.
+
+    Rendering order enforced by position in the list:
+      [0..N-1]  background helpers already present (headline, subtext …)
+      [prod_idx-3] spotlight  → widening light cone from top
+      [prod_idx-2] behind_headline → giant display word
+      [prod_idx-1] podium     → 3-D platform base (pedestal only)
+      [prod_idx]   product    → hero product cutout  (already present)
+      [prod_idx+1..] badges / cta / disclaimer  (already present)
+
+    The routine is a no-op for ``staging_archetype == "standard"`` and when
+    no product element is found, so all existing tests pass unmodified.
+    """
+    archetype = variant_spec.get("staging_archetype", "standard")
+    if archetype not in _STAGING_ARCHETYPES:
+        return
+
+    hero_word   = str(variant_spec.get("hero_word") or "").strip().upper()
+    accent      = variant_spec.get("accent_color", "#38bdf8")
+    bg_gradient = variant_spec.get("bg_gradient", ["#0f172a", "#1e293b"])
+    bg0         = bg_gradient[0] if bg_gradient else "#0f172a"
+
+    # Locate the product element.
+    prod_idx = next(
+        (i for i, el in enumerate(elements) if el.get("type") == "product"),
+        None,
+    )
+    if prod_idx is None:
+        return
+
+    prod_el = elements[prod_idx]
+    prod_cx = prod_el["x"] + prod_el["w"] // 2
+    prod_cy = prod_el["y"] + prod_el["h"] // 2
+    staging: list[dict] = []
+
+    # -------------------------------------------------------------------
+    # 1. Spotlight cone (all archetypes except "standard")
+    # -------------------------------------------------------------------
+    staging.append({
+        "id":      "spotlight",
+        "type":    "spotlight",
+        # Cone tip starts above the canvas centre-top.
+        "cx":      prod_cx,
+        "cy":      0,
+        # Cone widens to cover the product area.
+        "bottom_y": prod_el["y"] + prod_el["h"],
+        "radius":  int(canvas_w * 0.55),
+        # Stronger for the pedestal (studio lighting feel).
+        "intensity": 55 if archetype == "pedestal_studio" else 38,
+    })
+
+    # -------------------------------------------------------------------
+    # 2. Behind-headline (sandwich_editorial and dynamic_splash)
+    # -------------------------------------------------------------------
+    if archetype in ("sandwich_editorial", "dynamic_splash") and hero_word:
+        # Compute a font size that fills ~80 % of the canvas width
+        # (the renderer auto-scales within the box, so we give it a large
+        # bounding box and a matching font_size hint).
+        bh_font_size = int(canvas_h * 0.42)
+        bh_w         = int(canvas_w * 0.92)
+        bh_h         = int(canvas_h * 0.55)
+        bh_x         = int((canvas_w - bh_w) / 2)
+        # Vertically centre over the product.
+        bh_y         = max(0, prod_cy - bh_h // 2)
+
+        staging.append({
+            "id":        "behind_headline",
+            "type":      "behind_headline",
+            "text":      hero_word,
+            "x":         bh_x,
+            "y":         bh_y,
+            "w":         bh_w,
+            "h":         bh_h,
+            "font_size": bh_font_size,
+            "color":     accent,
+            # dynamic_splash and sandwich_editorial get subtle luxury watermark opacity
+            "opacity":   0.07 if archetype == "dynamic_splash" else 0.05,
+        })
+
+    # -------------------------------------------------------------------
+    # 3. Procedural podium (pedestal_studio only)
+    # -------------------------------------------------------------------
+    if archetype == "pedestal_studio":
+        # Sit the podium just below the product's bottom edge.
+        pod_w = int(prod_el["w"] * 0.80)
+        pod_h = int(canvas_h * 0.14)
+        pod_x = prod_el["x"] + (prod_el["w"] - pod_w) // 2
+        # Overlap the product bottom slightly so it looks "seated" on top.
+        pod_y = prod_el["y"] + prod_el["h"] - int(pod_h * 0.18)
+
+        staging.append({
+            "id":           "podium",
+            "type":         "podium",
+            "x":            pod_x,
+            "y":            pod_y,
+            "w":            pod_w,
+            "h":            pod_h,
+            "accent_color": accent,
+            "base_color":   bg0,
+        })
+
+    # Insert all staging elements directly before the product element.
+    for offset, el in enumerate(staging):
+        elements.insert(prod_idx + offset, el)

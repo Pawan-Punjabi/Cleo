@@ -59,3 +59,53 @@ class AdEngineState(TypedDict):
 
     # EP-14: chat session correlator for POST /api/agent/chat.
     session_id: Optional[str]
+
+    # Input spec #20: the ratios the user asked for. Absent/empty → all four.
+    ratios: Optional[list[str]]
+
+    # EP-16 (REQ-15.1/15.2/15.4): optional offer/price signals consumed by the
+    # badge engine (app/agents/badge_engine.py). All additive; absent → today's
+    # per-angle discount_tag template.
+    campaign_goal: Optional[str]
+    discount_percent: Optional[float]
+    price_text: Optional[str]
+    price_was: Optional[str]
+    price_now: Optional[str]
+    region: Optional[str]
+    locale: Optional[str]
+
+    # EP-15 (REQ-15.2/15.3/15.4/15.6): optional structured brief inputs.
+    # Every field is additive; absent/empty reproduces today's inference,
+    # templated CTA and per-ratio/brand-kit disclaimer exactly.
+    audience: Optional[str]
+    tone_of_voice: Optional[str]
+    cta_text: Optional[str]
+    design_archetype: Optional[str]
+    disclaimer_text: Optional[str]
+    require_logo: Optional[bool]
+
+    # EP-17 (REQ-17.1 AC1): optional staged-scene factor, ``{"family": ...,
+    # "framing": ...}``. Absent/None → today's grounded cut-out (AC1/AC5).
+    scene: Optional[dict[str, Any]]
+
+    # Phase-1 depth staging: user-chosen compositing archetype.
+    # "auto" (default) → Art Director detects from product category.
+    # "sandwich_editorial" → giant display text rendered BEHIND the product.
+    # "pedestal_studio"   → 3D procedural podium platform under the product.
+    # "dynamic_splash"    → giant text + strong spotlight cone.
+    # "standard"          → no depth staging (original flat layout).
+    staging_archetype: Optional[str]
+
+    # EP-PromptArchitect: finalized commercial photography prompt & AI image toggle
+    image_prompt: Optional[str]
+    use_ai_image: Optional[bool]
+    image_model: Optional[str]
+
+    # Creative Director Sidebar Controls
+    poster_type: Optional[str]
+    design_style: Optional[str]
+    color_theme: Optional[str]
+    custom_hex: Optional[str]
+    copy_layout: Optional[str]
+    mood_tags: Optional[list[str]]
+    aspect_ratio: Optional[str]

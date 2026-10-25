@@ -11,8 +11,8 @@ import {
   type ChatRequestBody,
 } from "./chatStream";
 import {
-  ALL_RATIOS,
   type ChatMessage,
+  type PosterEntry,
   type RenderSummary,
 } from "./chatTypes";
 
@@ -25,7 +25,18 @@ interface AgentChatColumnProps {
   apiOnline: boolean;
   onIngestComplete: (data: any) => void;
   onRenderReady: (urls: Record<string, string>) => void;
-  onRunComplete: (final: Record<string, unknown>) => void;
+  onRunComplete: (final: Record<string, unknown>, runId?: string, imagePrompt?: string) => void;
+  imageModel?: string;
+  stagingArchetype?: string;
+  // EP-18 — poster reference registry (owned by App.tsx).
+  posters?: PosterEntry[];
+  referencePosterId?: string | null;
+  onSelectPoster?: (id: string) => void;
+  onRenamePoster?: (id: string, name: string) => void;
+  // EP-18 v2 — chips pinned by the user via "Add poster" (never auto).
+  stripPosters?: PosterEntry[];
+  onPinToStrip?: (id: string) => void;
+  onUnpinFromStrip?: (id: string) => void;
 }
 
 interface RunMeta {
@@ -87,6 +98,15 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
   onIngestComplete,
   onRenderReady,
   onRunComplete,
+  imageModel = "google/flow",
+  stagingArchetype = "auto",
+  posters,
+  referencePosterId,
+  onSelectPoster,
+  onRenamePoster,
+  stripPosters,
+  onPinToStrip,
+  onUnpinFromStrip,
 }) => {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [runMeta, setRunMeta] = useState<RunMeta | null>(null);
@@ -233,8 +253,24 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
         (ingestData.clean_image_path ? [ingestData.clean_image_path] : []),
       active_variant: activeVariant,
       brand_id: brandId || "",
-      ratios: ALL_RATIOS,
+      image_model: imageModel,
+      staging_archetype: stagingArchetype,
+      use_ai_image: true,
     };
+
+    // EP-18 — reference-poster scoping. When a generated poster is selected,
+    // the follow-up run re-renders ONLY that poster's ratio, seeds the image
+    // prompt from its stored prompt, and every agent sees a reference note so
+    // it edits that prompt instead of proposing a fresh one.
+    const refPoster = posters?.find((p) => p.id === referencePosterId);
+    if (refPoster) {
+      body.aspect_ratio = refPoster.ratio;
+      body.ratios = [refPoster.ratio];
+      body.image_prompt = refPoster.image_prompt || body.image_prompt;
+      body.message = `${text}\n\n[Reference: editing poster "${refPoster.name}" (ratio ${refPoster.ratio}) — refine this poster's existing prompt; do not generate a fresh brief.]`;
+    }
+    // Captured for the registry: the run's output posters inherit this prompt.
+    const sentImagePrompt = body.image_prompt || "";
 
     const handle = await openChatStream(body, {
       onEvent: (ev) => {
@@ -287,7 +323,7 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
           };
           patchActiveAssistant((m) => ({ ...m, status: "complete", render }));
           sendingRef.current = false; // FE-01 — run settled (terminal)
-          onRunComplete(ev.final);
+          onRunComplete(ev.final, ev.run_id, sentImagePrompt);
         }
 
         if (ev.type === "run.error") {
@@ -416,7 +452,7 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
       <div className="h-10 border-b border-[var(--cleo-hairline)] px-3 flex items-center justify-between bg-[var(--cleo-canvas)]">
         <div className="flex items-center gap-1.5">
           <span className="text-[11px] font-semibold text-[var(--cleo-ink)]">
-            Agent Pipeline
+            Chat
           </span>
           <span
             className={`w-1.5 h-1.5 rounded-full ${
@@ -438,13 +474,17 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
         </button>
       </div>
 
-      {/* §3.3 context bar */}
+      {/* §3.3 context bar — EP-18 v2 poster reference strip */}
       <ContextBar
         ingestData={ingestData}
         brandId={brandId}
-        activeAspect={activeAspect}
-        onSelectAspect={onSelectAspect}
-        onAddProduct={() => composerActionsRef.current?.openFilePicker()}
+        posters={posters || []}
+        stripPosters={stripPosters || []}
+        referencePosterId={referencePosterId || null}
+        onSelectPoster={(id) => onSelectPoster?.(id)}
+        onRenamePoster={(id, name) => onRenamePoster?.(id, name)}
+        onPinToStrip={(id) => onPinToStrip?.(id)}
+        onUnpinFromStrip={(id) => onUnpinFromStrip?.(id)}
       />
 
       {/* Transcript */}

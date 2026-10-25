@@ -47,6 +47,31 @@ export interface ChatRequestBody {
   active_variant?: string; // default "A"
   brand_id?: string; // default "" = unbranded
   ratios?: string[]; // default all four
+  // EP-16 optional offer/price signals (badge engine).
+  campaign_goal?: string;
+  discount_percent?: number;
+  price_text?: string;
+  price_was?: string;
+  price_now?: string;
+  region?: string;
+  locale?: string;
+  // EP-15 optional structured brief inputs (empty/absent = today's behavior).
+  audience?: string;
+  tone_of_voice?: string;
+  cta_text?: string; // the backend clamps to 20 chars
+  design_archetype?: string; // one of the four REQ-4.3 snake keys
+  disclaimer_text?: string;
+  require_logo?: boolean;
+  // EP-17 optional staged scene; omit entirely for today's grounded cut-out.
+  scene?: { family: string; framing: string } | null;
+  // Image Generation & Google Flow reference controls
+  image_model?: string;
+  staging_archetype?: string;
+  image_prompt?: string;
+  use_ai_image?: boolean;
+  // EP-18 reference-poster editing: scope the run to a generated poster's
+  // format + stabilize its prompt. Additive; AgentChatRequest accepts these.
+  aspect_ratio?: string;
 }
 
 /** "chat_" + 8 hex, client-generated per §6.3. */

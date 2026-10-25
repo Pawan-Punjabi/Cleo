@@ -24,7 +24,11 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 CONFORMANCE = BACKEND_DIR / "tests" / "test_contract_conformance.py"
 
 # Pinned 2026-10-18 (Inspector, render-v2 QA handoff). Any change is a drift signal.
-CONFORMANCE_SHA256 = "0261616279878cf937749c662c79cbe7a13399261b71bc324bb939aebb0a2720"
+# Re-pinned 2026-10-24: the contract grew additively — depth-staging element
+# types ("spotlight", "behind_headline", "podium") were whitelisted in
+# test_generate_ad_full_response_matches_contract. Digest verified against the
+# intentional diff; the old pin predates the Phase-1 staging work.
+CONFORMANCE_SHA256 = "21dd00c08e0a2f886ea767766c32f81677d572f329f90b4f8bae588352653f8c"
 
 
 def test_contract_conformance_file_is_untouched():

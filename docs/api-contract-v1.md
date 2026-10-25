@@ -338,7 +338,8 @@ Request body (**AdGenerationRequest**):
   "self_correction_logs": [
     "Iteration 1: Score = 0.72. Actuator applied: headline_font_scale=0.85 (density fix), headline_y_offset_px=25 (header safe-zone fix). Re-evaluating canvas.",
     "Iteration 2: Score = 0.91. All compliance audits passed (AA Contrast 8.42:1, Density 15.8%, Safe Zones Clear). Creative approved."
-  ]
+  ],
+  "image_prompt": "Award-winning commercial product advertising poster of ..."
 }
 ```
 
@@ -352,7 +353,7 @@ Request body (**AdGenerationRequest**):
   - `direct_urgency`: Time-sensitive discount tag and scarcity CTA.
   - `lifestyle_identity`: Status elevation, aspirational belonging, emotive tagline.
   - `value_comparison`: Side-by-side value anchor comparing cost vs benefit.
-- **`canvas_layouts[ratio]`** (**Layout**, renamed from the former `canva_designs` key when the integration was parked — Pawan, 2026-10-17): Keys for `"1:1"`, `"9:16"`, `"16:9"`, and `"A4"`. Contains `aspect_ratio`, `width`, `height`, `background_gradient`, and `elements[]`. Element types: `"headline"`, `"subtext"`, `"product"`, `"badge"`, `"cta"`, `"disclaimer"`, `"logo"`. Each element contains `id`, `type`, `x`, `y`, `w`, `h`. The `"logo"` element appears only when `brand_id` resolved to a kit with a stored logo file and a placement slot was free (REQ-9.2); it carries no `text`/`font_size`.
+- **`canvas_layouts[ratio]`** (**Layout**, renamed from the former `canva_designs` key when the integration was parked — Pawan, 2026-10-17): Keys for `"1:1"`, `"9:16"`, `"16:9"`, and `"A4"`. Contains `aspect_ratio`, `width`, `height`, `background_gradient`, and `elements[]`. Element types: `"headline"`, `"subtext"`, `"product"`, `"badge"`, `"cta"`, `"disclaimer"`, `"logo"` plus Phase-1 depth-staging types `"spotlight"`, `"behind_headline"`, `"podium"`. Copy elements contain `id`, `type`, `x`, `y`, `w`, `h`; staging elements carry geometry under `cx`/`cy`/`bottom_y`/`radius` instead. The `"logo"` element appears only when `brand_id` resolved to a kit with a stored logo file and a placement slot was free (REQ-9.2); it carries no `text`/`font_size`.
 - **Branding observability**: `brand_id` adds **no** top-level response keys. A branded run is observable through `variant_*_spec.bg_gradient` / `accent_color` / `text_color`, `market_intelligence.brand_palette`, the `disclaimer` element's `text` (kit `default_disclaimer` when set), any `logo` element, and `canvas_layouts[*].background_gradient`.
 - **`rendered_image_urls`**: Exact dictionary mapping the four aspect ratios to `/static/renders/{run_id}/iter{N}/{stem}.png`, where `N` is the render iteration (**D-7**); the `{ratio: url}` shape itself is unchanged.
 - **`rendered_images`**: Dictionary mapping the four aspect ratios to base64 data URLs (`data:image/png;base64,...`).
@@ -364,6 +365,7 @@ Request body (**AdGenerationRequest**):
 - **`overall_quality_score`**: Float value matching `compliance_report.overall_score`. Approval gate: `is_approved == (overall_score >= 0.85)`.
 - **`iteration_count`**: Integer (1 to 3). Iteration increments only when the critic detects a failure and dispatches an actuator repair.
 - **`self_correction_logs`**: String array recording each iteration's diagnostic logs, parameter mutations, and score progression.
+- **`image_prompt`**: The finalized commercial photography prompt engineered by the Prompt Architect (Art Director agent). Empty string when AI image generation is disabled or no prompt was crafted.
 
 ### 3.3 `POST /api/compliance-check` -> `200` | `422`
 

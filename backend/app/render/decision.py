@@ -29,6 +29,132 @@ CTA_STYLES = ("pill", "block", "text")
 BADGE_DISPLAY = ("block", "none")
 SHAPES = ("square", "tall", "wide")
 
+# EP-17 (REQ-17.1 AC1/AC3): the optional staged-scene factor. ``family`` picks
+# the plate, ``framing`` picks the plate variant; the light direction and
+# reflection strength come from the deterministic scene/tone rule table below.
+# Keys are the injected CSS vocabulary (``scene-<family>``, ``--scene-light-angle``, ``--scene-reflection``).
+SCENE_FAMILIES = ("studio", "kitchen", "nature", "desk", "festive")
+SCENE_FRAMINGS = ("straight-on", "flat-lay")
+_SCENE_DEFAULT_FRAMING = "straight-on"
+_SCENE_DEFAULT_TONE = "calm"
+
+# Family row: the base staging look (one-direction light azimuth in degrees,
+# 0 = above, 90 = right, 180 = below, 270 = left) and the floor-reflection strength.
+_SCENE_FAMILY_LAYER = {
+    "studio": {"light_angle": 315, "reflection_strength": 0.22},
+    "kitchen": {"light_angle": 45, "reflection_strength": 0.16},
+    "nature": {"light_angle": 0, "reflection_strength": 0.10},
+    "desk": {"light_angle": 340, "reflection_strength": 0.20},
+    "festive": {"light_angle": 300, "reflection_strength": 0.28},
+}
+# Tone row: a deterministic delta on the family look, so the same scene reads
+# per the brief's tone but family identity always survives.
+_SCENE_TONE_LAYER = {
+    "bold": {"angle_delta": 15, "reflection_delta": 0.15},
+    "calm": {"angle_delta": 0, "reflection_delta": -0.05},
+    "warm": {"angle_delta": -20, "reflection_delta": 0.0},
+    "playful": {"angle_delta": 25, "reflection_delta": 0.08},
+    "technical": {"angle_delta": -10, "reflection_delta": 0.05},
+}
+
+# EP-15 REQ-4.3 selector: the four PRD archetype labels map onto the template
+# library's category vocabulary (one category each, so the mapping is
+# unambiguous). The category then resolves to its registered slug through
+# ``category_slug_map`` — no new manifest key and no new template.
+ARCHETYPE_CATEGORIES = {
+    "clean_d2c_modern": "premium",
+    "luxury_editorial": "editorial",
+    "high_impact_retail": "sale",
+    "neo_brutalist": "brutalist",
+}
+
+# Display labels accepted from the frontend, normalized to the stable keys.
+_ARCHETYPE_ALIASES = {
+    "clean d2c modern": "clean_d2c_modern",
+    "clean-d2c-modern": "clean_d2c_modern",
+    "d2c_modern": "clean_d2c_modern",
+    "luxury editorial": "luxury_editorial",
+    "luxury-editorial": "luxury_editorial",
+    "high impact retail": "high_impact_retail",
+    "high-impact-retail": "high_impact_retail",
+    "high impact": "high_impact_retail",
+    "neo brutalist": "neo_brutalist",
+    "neo-brutalist": "neo_brutalist",
+}
+
+
+def normalize_archetype(value: str | None) -> str:
+    """Return the stable REQ-4.3 archetype key, or ``""`` when unknown/empty.
+
+    Accepts the PRD display label, kebab-case, snake_case or the stable key.
+    Anything else returns ``""`` so the caller can reject it (request
+    validation) or treat it as a no-op.
+    """
+    text = " ".join(str(value or "").strip().lower().replace("_", " ").replace("-", " ").split())
+    if not text:
+        return ""
+    if text in _ARCHETYPE_ALIASES:
+        return _ARCHETYPE_ALIASES[text]
+    key = text.replace(" ", "_")
+    return key if key in ARCHETYPE_CATEGORIES else ""
+
+
+def normalize_scene(value) -> dict | None:
+    """Return ``{"family", "framing"}`` for a usable scene factor, else ``None``.
+
+    Accepts ``{"family": "Studio", "framing": "straight-on"}`` or a plain family
+    string (framing defaults to ``straight-on``). An unknown/blank family — or a
+    value of the wrong type — returns ``None`` so the caller degrades to today's
+    grounded cut-out (REQ-17.1 AC5) instead of failing the run.
+    """
+    if isinstance(value, str):
+        value = {"family": value}
+    if not isinstance(value, dict):
+        return None
+
+    family = " ".join(str(value.get("family") or "").strip().lower().split())
+    if family not in SCENE_FAMILIES:
+        return None
+
+    framing = str(value.get("framing") or "").strip().lower().replace("_", "-")
+    framing = "-".join(framing.split()) or _SCENE_DEFAULT_FRAMING
+    if framing not in SCENE_FRAMINGS:
+        framing = _SCENE_DEFAULT_FRAMING
+    return {"family": family, "framing": framing}
+
+
+def resolve_scene(scene, tone: str | None = None) -> dict | None:
+    """Deterministic staging plan for the ``scene``/``tone`` factors (§EP-17).
+
+    Returns ``{family, framing, light_angle, reflection_strength}``; the same
+    inputs always yield the same plan (REQ-17.1 AC3). ``None`` when the scene
+    factor is absent or unresolvable — the no-regression default (AC1/AC5).
+    """
+    normalized = normalize_scene(scene)
+    if not normalized:
+        return None
+
+    family = normalized["family"]
+    base = _SCENE_FAMILY_LAYER[family]
+    delta = _SCENE_TONE_LAYER.get(
+        tone if tone in _SCENE_TONE_LAYER else _SCENE_DEFAULT_TONE,
+        _SCENE_TONE_LAYER[_SCENE_DEFAULT_TONE],
+    )
+    return {
+        "family": family,
+        "framing": normalized["framing"],
+        "light_angle": (int(base["light_angle"]) + int(delta["angle_delta"])) % 360,
+        "reflection_strength": round(
+            _clamp(
+                float(base["reflection_strength"]) + float(delta["reflection_delta"]),
+                0.0,
+                1.0,
+            ),
+            2,
+        ),
+    }
+
+
 # Fixed category order for remaining ties (§8.3).
 CATEGORY_ORDER = ("sale", "product", "editorial", "dynamic", "premium", "brutalist")
 # Variant-role tie-break preference (§8.3).
@@ -406,9 +532,20 @@ def build_design_plan(
     category_map: dict | None = None,
     registry_slugs: set | None = None,
     default_slug: str = "bold-editorial",
+    archetype_override: str | None = None,
+    scene=None,
     llm=None,
 ) -> dict:
-    """Deterministic design plan (§8). Optional LLM is validated, never raises."""
+    """Deterministic design plan (§8). Optional LLM is validated, never raises.
+
+    ``archetype_override`` is the EP-15 REQ-4.3 selector as a template category
+    (``premium`` / ``editorial`` / ``sale`` / ``brutalist``). It replaces only
+    the vote result; ``None`` (the default) keeps today's vote byte-for-byte.
+
+    ``scene`` is the EP-17 optional factor (family + framing). It resolves into
+    a staging plan stored beside the other knobs; absent/unresolvable → ``None``
+    and the plan is byte-identical to today's (REQ-17.1 AC1/AC5).
+    """
     factors = extract_factors(
         variant_spec,
         market_intelligence,
@@ -419,6 +556,8 @@ def build_design_plan(
         brand_kit=brand_kit,
     )
     category = vote_category(factors, variant_role)
+    if archetype_override in ARCHETYPE_CATEGORIES.values():
+        category = archetype_override
     category_map = category_map or {}
     registry_slugs = registry_slugs or set()
 
@@ -449,6 +588,7 @@ def build_design_plan(
         "seed": seed,
         "media_class": _media_class(factors["count"]),
         "shape_class": _shape_class(factors["shape"]),
+        "scene": resolve_scene(scene, factors["tone"]),
         "factors": factors,
     }
 
@@ -462,6 +602,8 @@ def plan_to_design_knobs(plan: dict) -> dict:
         knobs["media_class"] = plan["media_class"]
     if plan.get("shape_class"):
         knobs["shape_class"] = plan["shape_class"]
+    if plan.get("scene"):
+        knobs["scene"] = dict(plan["scene"])
     return knobs
 
 
@@ -495,4 +637,15 @@ def body_hooks(plan: dict, ratio_class: str | None = None) -> tuple[list[str], s
         if key in knobs:
             value = knobs[key]
             declarations.append(f"--{key.replace('_', '-')}: {value};")
+
+    # EP-17: the scene layer rides the same injected-var/class contract. The
+    # plate itself (``--scene-image``) is written by the engine, which owns the
+    # template directory; absent scene → nothing is emitted (AC1).
+    scene = plan.get("scene") or {}
+    if scene.get("family"):
+        classes.append(f"scene-{scene['family']}")
+    if scene.get("light_angle") is not None:
+        declarations.append(f"--scene-light-angle: {int(scene['light_angle'])}deg;")
+    if scene.get("reflection_strength") is not None:
+        declarations.append(f"--scene-reflection: {scene['reflection_strength']};")
     return classes, " ".join(declarations)

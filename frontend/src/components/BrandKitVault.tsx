@@ -4,7 +4,8 @@ import {
   Image as ImageIcon,
   CheckCircle2,
   RefreshCw,
-  X
+  X,
+  ChevronDown
 } from 'lucide-react';
 import {
   BRAND_KIT_FONT_FAMILIES,
@@ -20,6 +21,9 @@ import type { BrandKitApiError, BrandKitResponse } from '../lib/brandKitApi';
 interface BrandKitVaultProps {
   brandId: string;
   onBrandKitChange: (brandId: string) => void;
+  /** Controlled by the sidebar's single-open accordion when provided. */
+  open?: boolean;
+  onToggle?: () => void;
 }
 
 type FieldKey = 'brandName' | 'logo' | 'fontFamily' | 'disclaimer';
@@ -37,7 +41,11 @@ const errorText = 'mt-1 text-[10px] text-[var(--studio-danger)] leading-relaxed'
 const labelClass = 'text-[10px] font-medium text-black/60 mb-1 block';
 const inputClass = 'w-full px-2.5 py-1.5 rounded-[8px] studio-input';
 
-export const BrandKitVault: React.FC<BrandKitVaultProps> = ({ brandId, onBrandKitChange }) => {
+export const BrandKitVault: React.FC<BrandKitVaultProps> = ({ brandId, onBrandKitChange, open: openProp, onToggle }) => {
+  // Controlled (sidebar accordion) or self-managed — both supported.
+  const [localOpen, setLocalOpen] = useState(false);
+  const expanded = openProp !== undefined ? openProp : localOpen;
+  const toggle = () => (onToggle ? onToggle() : setLocalOpen((o) => !o));
   const [showForm, setShowForm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [hydrating, setHydrating] = useState(false);
@@ -180,14 +188,42 @@ export const BrandKitVault: React.FC<BrandKitVaultProps> = ({ brandId, onBrandKi
   };
 
   return (
-    <div className="p-2.5 rounded-[16px] bg-[var(--cleo-surface-soft)] border border-[var(--cleo-hairline)] space-y-2.5">
-      <div className="flex items-center justify-between">
-        <span className="text-[10px] font-semibold text-[var(--cleo-ink)] flex items-center gap-1.5">
+    <div className="rounded-[12px] border border-[var(--cleo-hairline)] bg-[var(--cleo-canvas)] overflow-hidden">
+      <button
+        type="button"
+        onClick={toggle}
+        className="w-full flex items-center justify-between px-2.5 py-2 bg-[var(--cleo-surface-soft)] hover:bg-[var(--cleo-hairline-soft)] transition-colors cursor-pointer"
+      >
+        <span className="flex items-center space-x-1.5 text-[11px] font-semibold text-[var(--cleo-ink)] truncate">
           <Palette className="w-3.5 h-3.5 text-[var(--cleo-primary)]" />
-          Brand Kit Vault
+          <span>Brand Kit Vault</span>
         </span>
-        <span className="text-[9px] text-black/45 font-mono uppercase tracking-wide">REQ-9</span>
-      </div>
+        <span className="flex items-center space-x-1.5 shrink-0">
+          <span
+            className={`text-[9px] font-mono px-1.5 py-0.5 rounded-[4px] bg-[var(--cleo-canvas)] border ${
+              kit
+                ? 'text-[var(--cleo-success)] border-[#bfe3cb]'
+                : 'text-black/50 border-[var(--cleo-hairline)]'
+            }`}
+          >
+            {kit ? 'Saved' : hydrating ? 'Loading…' : 'Not set'}
+          </span>
+          <ChevronDown
+            className={`w-3.5 h-3.5 text-black/40 transition-transform duration-200 ${expanded ? 'rotate-0' : '-rotate-90'}`}
+          />
+        </span>
+      </button>
+
+      {/* Smooth expand/collapse via the 0fr -> 1fr grid-rows trick. */}
+      <div
+        className="grid"
+        style={{
+          gridTemplateRows: expanded ? '1fr' : '0fr',
+          transition: 'grid-template-rows 220ms cubic-bezier(0.4, 0, 0.2, 1)',
+        }}
+      >
+        <div className="overflow-hidden min-h-0">
+          <div className="p-2.5 space-y-2.5">
 
       {hydrating && !kit && (
         <p className="text-[10px] text-black/45 flex items-center gap-1.5">
@@ -408,6 +444,9 @@ export const BrandKitVault: React.FC<BrandKitVaultProps> = ({ brandId, onBrandKi
           </button>
         </form>
       )}
+          </div>
+        </div>
+      </div>
     </div>
   );
 };

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1600" viewBox="0 0 1600 1600">
+  <defs>
+    <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f3ead9"/><stop offset="1" stop-color="#e6d8c2"/>
+    </linearGradient>
+    <linearGradient id="counter" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#bd8656"/><stop offset="1" stop-color="#98663c"/>
+    </linearGradient>
+    <linearGradient id="win" x1="1" y1="0" x2="0" y2="0">
+      <stop offset="0" stop-color="#fff8ea" stop-opacity=".65"/><stop offset=".55" stop-color="#fff8ea" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="contact" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#6d4a2a" stop-opacity=".32"/><stop offset="1" stop-color="#6d4a2a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="1600" fill="url(#wall)"/>
+  <g stroke="#dccbb1" stroke-width="3" opacity=".7">
+    <path d="M0 700h1600M0 820h1600M0 940h1600" />
+    <path d="M260 640v360M620 640v360M980 640v360M1340 640v360" />
+  </g>
+  <rect y="1000" width="1600" height="600" fill="url(#counter)"/>
+  <rect y="986" width="1600" height="14" fill="#e4c9a4"/>
+  <rect width="1600" height="1000" fill="url(#win)"/>
+  <ellipse cx="800" cy="1012" rx="430" ry="64" fill="url(#contact)"/>
+  <g>
+    <ellipse cx="240" cy="980" rx="120" ry="34" fill="#d9c7a8"/>
+    <path d="M120 980h240v34a120 34 0 0 1-240 0z" fill="#c9b492"/>
+    <path d="M205 930c-14-60 6-96 36-120 6 44 22 74-2 120z" fill="#7f9a5e"/>
+    <path d="M236 936c18-46 50-62 84-64-16 38-40 58-84 64z" fill="#8fa96a"/>
+  </g>
+  <g>
+    <path d="M1290 946h210v58a105 29 0 0 1-210 0z" fill="#b9a488"/>
+    <ellipse cx="1395" cy="946" rx="105" ry="28" fill="#cdb99b"/>
+  </g>
+</svg>

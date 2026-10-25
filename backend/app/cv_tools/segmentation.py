@@ -100,7 +100,7 @@ def _run_rembg_model(raw_img: Image.Image, session) -> Image.Image:
     """
     from rembg import remove
 
-    timeout_s = float(os.getenv("CLEO_MATTING_TIMEOUT", "12"))
+    timeout_s = float(os.getenv("CLEO_MATTING_TIMEOUT", "28"))
     out_queue: queue.SimpleQueue = queue.SimpleQueue()
 
     def _worker() -> None:

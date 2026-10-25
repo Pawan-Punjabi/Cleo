@@ -62,6 +62,80 @@ export const PIPELINE_ORDER: AgentName[] = [
 export const ALL_RATIOS = ["1:1", "9:16", "16:9", "A4"];
 
 // ---------------------------------------------------------------------------
+// Structured poster brief (EP-15 / EP-16 / EP-17 optional inputs)
+// ---------------------------------------------------------------------------
+
+/** EP-15 REQ-4.3 archetypes — the stable snake keys the backend validates. */
+export const ARCHETYPE_OPTIONS = [
+  { value: "", label: "Auto" },
+  { value: "clean_d2c_modern", label: "Clean D2C Modern" },
+  { value: "luxury_editorial", label: "Luxury Editorial" },
+  { value: "high_impact_retail", label: "High-Impact Retail" },
+  { value: "neo_brutalist", label: "Neo-Brutalist" },
+] as const;
+
+/** EP-17 scene families — injected as the backend's `scene-<family>` class. */
+export const SCENE_FAMILIES = [
+  { value: "", label: "No scene" },
+  { value: "studio", label: "Studio" },
+  { value: "kitchen", label: "Kitchen" },
+  { value: "nature", label: "Nature" },
+  { value: "desk", label: "Desk" },
+  { value: "festive", label: "Festive" },
+] as const;
+
+export const SCENE_FRAMINGS = [
+  { value: "straight-on", label: "Straight-on" },
+  { value: "flat-lay", label: "Flat-lay" },
+] as const;
+
+export interface PosterScene {
+  family: string;
+  framing: string;
+}
+
+/**
+ * Client-side brief state. Text fields start empty and numeric fields start as
+ * "" so "unset" is distinguishable from 0; the request builder omits them.
+ */
+export interface PosterBrief {
+  ratios: string[];
+  campaign_goal: string;
+  audience: string;
+  tone_of_voice: string;
+  cta_text: string;
+  disclaimer_text: string;
+  design_archetype: string;
+  require_logo: boolean;
+  scene: PosterScene | null;
+  discount_percent: string;
+  price_text: string;
+  price_was: string;
+  price_now: string;
+  region: string;
+  locale: string;
+}
+
+/** Today's request exactly: all four ratios, no scene, all optionals empty. */
+export const DEFAULT_BRIEF: PosterBrief = {
+  ratios: [...ALL_RATIOS],
+  campaign_goal: "",
+  audience: "",
+  tone_of_voice: "",
+  cta_text: "",
+  disclaimer_text: "",
+  design_archetype: "",
+  require_logo: false,
+  scene: null,
+  discount_percent: "",
+  price_text: "",
+  price_was: "",
+  price_now: "",
+  region: "",
+  locale: "",
+};
+
+// ---------------------------------------------------------------------------
 // §5.2 envelope + §5.3 the 8 locked events
 // ---------------------------------------------------------------------------
 
@@ -226,4 +300,41 @@ export function deriveStepRows(events: ChatStreamEvent[]): StepRow[] {
     }
   }
   return rows;
+}
+
+// ---------------------------------------------------------------------------
+// EP-18 — poster reference registry (client-only; additive, no locked keys)
+// ---------------------------------------------------------------------------
+
+/** One generated poster, tracked so chat agents know which prompt to edit. */
+export interface PosterEntry {
+  id: string; // `${run_id}::${ratio}` — dedupes re-renders of the same run
+  name: string; // user-editable; defaults to posterDefaultName(ratio)
+  ratio: string; // "1:1" | "9:16" | "16:9" | "A4"
+  url: string; // servable /static/renders/... URL (thumbnail + target)
+  image_prompt: string; // the prompt that produced this poster (empty if unknown)
+}
+
+/** Default chip name per requested spec, e.g. "Square Poster 1:1". */
+export function posterDefaultName(ratio: string): string {
+  const known: Record<string, string> = {
+    "1:1": "Square Poster 1:1",
+    "9:16": "Vertical Poster 9:16",
+    "16:9": "Landscape Poster 16:9",
+    A4: "Print Poster A4",
+  };
+  return known[ratio] || `Poster ${ratio}`;
+}
+
+/**
+ * Keep the AI's product name as the poster name — compact and readable.
+ * Anything past ~24 chars is trimmed on a word boundary; ratio fallback
+ * applies only when the run carried no product name.
+ */
+export function posterNameFromRun(productName: string | undefined, ratio: string): string {
+  const base = (productName || "").replace(/\s+/g, " ").trim();
+  if (!base) return posterDefaultName(ratio);
+  const compact =
+    base.length > 24 ? base.slice(0, 24).replace(/\s+\S*$/, "").trimEnd() : base;
+  return compact || posterDefaultName(ratio);
 }

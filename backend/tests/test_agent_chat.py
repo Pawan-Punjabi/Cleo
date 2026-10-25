@@ -321,3 +321,79 @@ def test_chat_stream_order_and_terminal(client, renders_dir, tmp_path):
     assert "rendered_images" not in rc["final"]
     assert set(rc["final"]["rendered_image_urls"]) == {"1:1", "9:16", "16:9", "A4"}
     assert rc["is_approved"] is rc["final"]["is_approved"]
+
+
+def _stream_frames(client, payload):
+    frames = []
+    with client.stream("POST", "/api/agent/chat", json=payload) as resp:
+        assert resp.status_code == 200
+        event = None
+        for raw_line in resp.iter_lines():
+            line = raw_line.strip()
+            if line.startswith("event: "):
+                event = line[len("event: "):]
+            elif line.startswith("data: ") and event is not None:
+                frames.append((event, json.loads(line[len("data: "):])))
+                event = None
+    return frames
+
+
+def test_chat_honors_requested_ratios(client, renders_dir, tmp_path):
+    """Input spec #20: a narrowed ratio selection must reach the renderer."""
+    from PIL import Image
+
+    product = tmp_path / "clean.png"
+    Image.new("RGB", (32, 32), (160, 40, 40)).save(product, format="PNG")
+
+    payload = dict(
+        CHAT_PAYLOAD_BASE,
+        session_id="chat_ratio1",
+        message="Bold launch push for the launch week bundle",
+        clean_image_paths=[str(product)],
+        ratios=["1:1", "9:16"],
+    )
+    frames = _stream_frames(client, payload)
+
+    assert frames[0][1]["ratios"] == ["1:1", "9:16"]
+    assert set(frames[-1][1]["final"]["rendered_image_urls"]) == {"1:1", "9:16"}
+
+
+def test_chat_accepts_optional_scene_without_failing(client, renders_dir, tmp_path):
+    """EP-17 AC1/AC5: the scene factor is additive and never fails the run."""
+    from PIL import Image
+
+    product = tmp_path / "clean.png"
+    Image.new("RGB", (32, 32), (160, 40, 40)).save(product, format="PNG")
+
+    payload = dict(
+        CHAT_PAYLOAD_BASE,
+        session_id="chat_scene1",
+        message="Bold launch push for the launch week bundle",
+        clean_image_paths=[str(product)],
+        scene={"family": "Studio", "framing": "flat-lay"},
+        ratios=["1:1"],
+    )
+    frames = _stream_frames(client, payload)
+
+    names = [name for name, _ in frames]
+    assert names[0] == "run.started"
+    assert names[-1] == "run.completed"
+    assert "run.error" not in names
+    assert set(frames[-1][1]["final"]["rendered_image_urls"]) == {"1:1"}
+
+
+def test_unresolvable_scene_family_is_accepted_then_degrades():
+    """AC5: an unknown family is a no-op, not a 422 and not a failure."""
+    from app.api.routes_agent import AgentChatRequest
+    from app.render.decision import resolve_scene
+
+    req = AgentChatRequest(
+        session_id="s",
+        message="m",
+        product_name="p",
+        palette_data={},
+        product_bbox={},
+        scene={"family": "Moon", "framing": "straight-on"},
+    )
+    assert req.scene == {"family": "Moon", "framing": "straight-on"}
+    assert resolve_scene(req.scene, "calm") is None

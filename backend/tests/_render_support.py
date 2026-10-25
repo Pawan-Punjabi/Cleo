@@ -59,7 +59,12 @@ EXPECTED_SLUGS = {
 def template_dirs() -> list[Path]:
     if not TEMPLATES_DIR.is_dir():
         return []
-    return sorted(p for p in TEMPLATES_DIR.iterdir() if p.is_dir())
+    # ``_``-prefixed folders are shared asset libraries, not templates: the
+    # EP-17 ``_scene-plates`` library sits beside the slug folders and has no
+    # manifest/template triple (``TemplateResolver.list_slugs`` already skips it).
+    return sorted(
+        p for p in TEMPLATES_DIR.iterdir() if p.is_dir() and not p.name.startswith("_")
+    )
 
 
 def manifest_path(slug_dir: Path) -> Path:
