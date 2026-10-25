@@ -31,6 +31,7 @@ os.environ["CLEO_DATABASE_URL"] = (
 )
 os.environ.pop("CLEO_API_KEY", None)
 os.environ.pop("GEMINI_API_KEY", None)
+os.environ["CLEO_MATTING_MODEL"] = "u2net"
 
 # --- app imports (safe: environment is fixed above) ------------------------
 
