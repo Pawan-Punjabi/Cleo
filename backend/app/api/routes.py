@@ -8,6 +8,35 @@ import uuid
 from fastapi import APIRouter, File, UploadFile, Form, HTTPException
 from pydantic import BaseModel, Field
 
+def remove_background_and_segment(raw_path):
+    """Visual reference ingest without background removal.
+    The uploaded image is strictly used as visual reference for the model.
+    """
+    from PIL import Image
+    if isinstance(raw_path, str):
+        img = Image.open(raw_path).convert("RGBA")
+    elif hasattr(raw_path, "convert"):
+        img = raw_path.convert("RGBA")
+    else:
+        import io
+        img = Image.open(io.BytesIO(raw_path)).convert("RGBA")
+    bbox = {
+        "x": 0,
+        "y": 0,
+        "w": img.width,
+        "h": img.height,
+        "relative_x": 0.0,
+        "relative_y": 0.0,
+        "relative_w": 1.0,
+        "relative_h": 1.0,
+        "gaze_direction": "center",
+        "canvas_size": {"width": img.width, "height": img.height},
+    }
+    return img, bbox
+
+from app.cv_tools.wcag_contrast import audit_text_readability
+from app.cv_tools.color_palette import extract_color_palette
+
 def apply_brand_palette(palette: dict, primary_hex: str, secondary_hex: str) -> dict:
     """Apply brand kit hexes to palette without requiring CV extraction."""
     pal = dict(palette or {})
