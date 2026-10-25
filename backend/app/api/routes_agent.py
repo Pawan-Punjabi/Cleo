@@ -62,6 +62,7 @@ class AgentChatRequest(BaseModel):
     """Contract §3.2 fields + the chat/session fields (spec §6.3)."""
 
     session_id: str
+    chat_history: list[dict[str, str]] | None = None
     message: str
     product_name: str
     palette_data: dict
@@ -236,6 +237,7 @@ async def agent_chat(req: AgentChatRequest):
         "self_correction_applied": [],
         "llm_mode": llm_mode,
         "session_id": session_id,
+        "chat_history": req.chat_history or [],
         # Input spec #20: the ratio selection reaches the canvas builder.
         "ratios": ratios,
         # EP-16: optional offer/price signals for the badge engine.

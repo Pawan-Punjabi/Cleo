@@ -4,7 +4,7 @@ import re
 from app.agents.state import AdEngineState, NEUTRAL_OVERRIDES
 from app.agents.badge_engine import apply_badge_engine
 from app.cv_tools.typography_engine import canonical_family_key
-from app.llm.gemini import complete_json, is_live
+from app.llm.gemini import complete_json, is_live, stream_completion, stream_completion
 
 logger = logging.getLogger(__name__)
 
@@ -420,6 +420,7 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
         copy_layout=copy_layout,
         mood_tags=mood_tags,
         aspect_ratio=aspect_ratio,
+        chat_history=state.get("chat_history"),
     )
     prompt_b = _craft_commercial_image_prompt(
         prod_name,
@@ -443,6 +444,7 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
         copy_layout=copy_layout,
         mood_tags=mood_tags,
         aspect_ratio=aspect_ratio,
+        chat_history=state.get("chat_history"),
     )
     variant_a_spec["image_prompt"] = prompt_a
     variant_b_spec["image_prompt"] = prompt_b
@@ -662,6 +664,7 @@ def _craft_commercial_image_prompt(
     copy_layout: str = "",
     mood_tags: list[str] | str = "",
     aspect_ratio: str = "",
+    chat_history: list[dict[str, str]] | None = None,
 ) -> str:
     """Delegates to compile_prompt_from_sidebar_inputs using the active sidebar parameters."""
     offer_combined = offer_obj or campaign_goal or headline
@@ -669,14 +672,14 @@ def _craft_commercial_image_prompt(
     effective_custom_hex = custom_hex or (palette.get("accent_hex") if not color_theme else "")
     effective_mood = mood_tags if mood_tags else (tone_of_voice or intel.get("brand_tone", ""))
 
-    return compile_prompt_from_sidebar_inputs(
+    base_prompt = compile_prompt_from_sidebar_inputs(
         prod_name=prod_name,
         prod_desc=desc_combined,
         offer_obj=offer_combined,
         poster_type=poster_type,
         design_style=design_style,
         color_theme=color_theme,
-        custom_hex=effective_custom_hex or "",
+        custom_hex=effective_custom_hex,
         copy_layout=copy_layout,
         mood_tags=effective_mood,
         aspect_ratio=aspect_ratio,
@@ -684,4 +687,29 @@ def _craft_commercial_image_prompt(
         custom_directives=custom_directives,
         has_image_reference=has_image_reference,
     )
+
+    # If chat history is provided, we can use LLM to rewrite the prompt based on conversation.
+    if chat_history and len(chat_history) > 0 and is_live():
+        chat_context = "\n".join([f"{msg['role'].capitalize()}: {msg['content']}" for msg in chat_history])
+        sys_prompt = (
+            "You are an expert prompt engineer for commercial advertising. "
+            "Your task is to refine a base image generation prompt based on the user's latest requests in the chat history.\n\n"
+
+            "Here is the base prompt generated deterministically:\n"
+            f"--- BASE PROMPT ---\n{base_prompt}\n--------------------\n\n"
+
+            "Here is the chat history containing user requests:\n"
+            f"--- CHAT HISTORY ---\n{chat_context}\n--------------------\n\n"
+
+            "Return ONLY the refined prompt string, incorporating the user's latest desired changes or requests. Do not include markdown formatting or commentary."
+        )
+        try:
+            from app.llm.gemini import get_model_id
+            refined = stream_completion('art_director', sys_prompt)
+            if refined and refined.strip():
+                return refined.strip()
+        except Exception as e:
+            logger.warning(f"Failed to refine image prompt with chat history: {e}")
+
+    return base_prompt
 
