@@ -59,6 +59,7 @@ class AdEngineState(TypedDict):
 
     # EP-14: chat session correlator for POST /api/agent/chat.
     session_id: Optional[str]
+    chat_history: Optional[list[dict[str, str]]]
 
     # Input spec #20: the ratios the user asked for. Absent/empty → all four.
     ratios: Optional[list[str]]

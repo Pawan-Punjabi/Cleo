@@ -239,6 +239,7 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
     // consumer outside state.py). Photo-ingest still sends both as before.
     const body: ChatRequestBody = {
       session_id: sessionIdRef.current,
+      chat_history: messages.map(m => ({ role: m.role === "user" ? "user" : "assistant", content: m.content })).filter(m => m.content.trim() !== ""),
       message: text,
       product_name: ingestData.product_name || "",
       palette_data: ingestData.palette_data || {},

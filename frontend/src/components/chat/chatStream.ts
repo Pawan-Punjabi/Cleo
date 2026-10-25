@@ -36,6 +36,7 @@ export function streamErrorMessage(code: string): string {
 /** §6.3 request body — AdGenerationRequest fields + chat/session fields. */
 export interface ChatRequestBody {
   session_id: string; // "chat_" + 8 hex, client-generated (A3 echo)
+  chat_history?: { role: string; content: string }[];
   message: string; // the campaign brief (required)
   product_name: string;
   palette_data: Record<string, unknown>;
