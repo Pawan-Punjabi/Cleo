@@ -3,12 +3,8 @@ import re
 
 from app.agents.state import AdEngineState, NEUTRAL_OVERRIDES
 from app.agents.badge_engine import apply_badge_engine
-<<<<<<< HEAD
 from app.cv_tools.typography_engine import canonical_family_key
-from app.llm.gemini import complete_json, is_live, stream_completion, stream_completion
-=======
-from app.llm.gemini import complete_json, is_live
->>>>>>> ec94489 (refactor: eliminate CV factor across project and update README for Google Flow whole poster pipeline)
+from app.llm.gemini import complete_json, is_live, stream_completion
 
 logger = logging.getLogger(__name__)
 
