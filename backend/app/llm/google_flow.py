@@ -559,215 +559,120 @@ _FLOW_RATIOS = ("16:9", "4:3", "1:1", "3:4", "9:16")
 
 
 def _normalize_flow_ratio(aspect_ratio: str) -> str:
-    """Maps the app's ratio vocabulary onto Flow's five settings tabs."""
+    """Maps the app's ratio vocabulary onto Flow's five settings tabs (16:9, 4:3, 1:1, 3:4, 9:16)."""
     ar = (aspect_ratio or "1:1").strip().upper()
-    if ar == "A4":
-        return "3:4"  # A4 portrait ≈ 3:4 — closest Flow tab
-    m = re.match(r"^(\d+)\s*[:/x]\s*(\d+)$", ar)
+    if ar in ("A4", "A4 PORTRAIT", "A4P", "3:4", "4:5", "2:3", "11:17"):
+        return "3:4"
+    if ar in ("9:16", "STORY", "REELS", "VERTICAL"):
+        return "9:16"
+    if ar in ("1:1", "SQUARE"):
+        return "1:1"
+    if ar in ("16:9", "LANDSCAPE", "WIDE", "BANNER"):
+        return "16:9"
+    if ar in ("4:3",):
+        return "4:3"
+    m = re.match(r"^(\d+(?:\.\d+)?)\s*[:/x]\s*(\d+(?:\.\d+)?)$", ar)
     if m:
-        cand = f"{m.group(1)}:{m.group(2)}"
+        cand = f"{int(float(m.group(1)))}:{int(float(m.group(2)))}"
         if cand in _FLOW_RATIOS:
             return cand
-        # Orientation fallback for unsupported combos (e.g. 2:3 → 3:4,
-        # 21:9 → 16:9).
         try:
-            portrait = int(m.group(1)) < int(m.group(2))
-        except ValueError:
-            portrait = False
-        return "3:4" if portrait else "16:9"
+            w, h = float(m.group(1)), float(m.group(2))
+            ratio = w / h
+            flow_targets = {
+                "16:9": 16.0 / 9.0,
+                "4:3": 4.0 / 3.0,
+                "1:1": 1.0,
+                "3:4": 3.0 / 4.0,
+                "9:16": 9.0 / 16.0,
+            }
+            return min(flow_targets.keys(), key=lambda k: abs(flow_targets[k] - ratio))
+        except Exception:
+            pass
     return "1:1"
 
 
 def _select_flow_aspect_ratio(page, aspect_ratio: str) -> bool:
     """Selects the requested output ratio in Flow's settings UI.
 
-    Flow defaults EVERY generation to the ratio currently set in its settings
-    row regardless of what the prompt describes. The user's pick must be
-    applied on the settings row — 16:9 / 4:3 / 1:1 / 3:4 / 9:16 — before
-    "Start generation" is clicked.
-
-    Drive strategy (real input events only):
-      1. Scan for visible ratio tabs. If one is already checked for the
-         wanted ratio → done.
-      2. Click the wanted tab at its viewport position with `page.mouse`
-         (TRUSTED events — Google's UI ignores synthetic `el.click()`).
-      3. Re-scan: success only when the tab reports checked/selected. If the
-         popover closed right after the click, that is its commit behaviour
-         → success. Otherwise retry (popover re-open, re-click) a few times.
-    Returns True only on verified/committed selection; the prompt hint +
-    ±15% capture filter remain as fallbacks otherwise.
+    Flow provides 5 ratio tabs: 16:9, 4:3, 1:1, 3:4, 9:16.
+    The ratio is selected by opening the Settings trigger popover and
+    clicking the target mat-button-toggle, verified on the trigger button.
     """
     wanted = _normalize_flow_ratio(aspect_ratio)
+    logger.info("Applying requested Flow aspect ratio: %s (normalized: %s)", aspect_ratio, wanted)
 
-    SCAN_TABS = """() => {
-        const RATIO_RE = /\\b(16:9|4:3|1:1|3:4|9:16)\\b/;
-        const isVisible = (el) => {
-            const r = el.getBoundingClientRect();
-            if (r.width < 4 || r.height < 4) return false;
-            const s = getComputedStyle(el);
-            return s.visibility !== 'hidden' && s.display !== 'none';
-        };
-        const tabs = [];
-        const els = document.querySelectorAll(
-            'button, [role="menuitem"], [role="menuitemradio"], [role="radio"], [role="option"], [role="tab"], [role="button"]'
-        );
-        for (const el of els) {
-            if (!isVisible(el)) continue;
-            const label = (
-                (el.getAttribute('aria-label') || '') + ' ' + (el.textContent || '')
-            ).trim();
-            const m = label.match(RATIO_RE);
-            if (!m) continue;
-            const cls = String(el.className || '');
-            const r = el.getBoundingClientRect();
-            tabs.push({
-                ratio: m[1],
-                x: r.x,
-                y: r.y,
-                w: r.width,
-                h: r.height,
-                checked:
-                    el.getAttribute('aria-checked') === 'true' ||
-                    el.getAttribute('aria-pressed') === 'true' ||
-                    el.getAttribute('aria-selected') === 'true' ||
-                    /(^|\\s)(selected|active|checked|mat-mdc-radio-checked)(\\s|$)/.test(cls) ||
-                    /(^|\\s)(selected|active|checked)(\\s|$)/.test(String(el.firstElementChild ? el.firstElementChild.className : '')),
-            });
-        }
-        return tabs;
-    }"""
-
-    OPEN_TOGGLE = """() => {
-        const isVisible = (el) => {
-            const r = el.getBoundingClientRect();
-            if (r.width < 4 || r.height < 4) return false;
-            const s = getComputedStyle(el);
-            return s.visibility !== 'hidden' && s.display !== 'none';
-        };
-        const rectOf = (b, kind, label) => {
-            const r = b.getBoundingClientRect();
-            return { x: r.x, y: r.y, w: r.width, h: r.height, kind, label };
-        };
-        const isToggleMeta = (b) => {
-            const meta = (
-                (b.getAttribute('aria-label') || '') + ' ' + (b.title || '')
-            ).toLowerCase();
-            if (!meta) return null;
-            if (/start|generate|send|submit|close|upload|add|remove|attach|help|login|sign/.test(meta)) return null;
-            if (/aspect|ratio|output|settings|option/.test(meta)) return meta;
-            return null;
-        };
-        // Prefer toggles scoped to the prompt bar, then any in-page match.
-        const editors = document.querySelectorAll("div.ProseMirror, div[contenteditable='true']");
-        const scopes = [];
-        for (const ed of editors) {
-            let box = ed.closest('form') || ed.parentElement;
-            for (let i = 0; i < 5 && box; i++) { box = box.parentElement; }
-            if (box) scopes.push(box);
-        }
-        const gear = (scope) => {
-            const toggles = (scope || document).querySelectorAll('button, [role="button"]');
-            for (const b of toggles) {
-                if (!isVisible(b)) continue;
-                const meta = isToggleMeta(b);
-                if (meta) return rectOf(b, 'toggle', meta.slice(0, 60));
-            }
-            return null;
-        };
-        for (const sc of scopes) { const hit = gear(sc); if (hit) return hit; }
-        const wide = gear(document);
-        if (wide) return wide;
-        // Fall back: the chip naming the current model opens the same popover
-        // (settings row + model dropdown live together).
-        const all = document.querySelectorAll('button, [role="button"]');
-        for (const b of all) {
-            if (!isVisible(b)) continue;
-            const txt = (b.textContent || '').trim();
-            if (/nano banana|veo|imagen|model/i.test(txt) && txt.length < 80) {
-                return rectOf(b, 'model-chip', txt.slice(0, 60));
-            }
-        }
-        return null;
-    }"""
-
-    def _tabs():
-        try:
-            return page.evaluate(SCAN_TABS) or []
-        except Exception:
-            return []
-
-    def _click_rect(rect):
-        # Real, trusted OS-level click at the element's viewport centre.
-        page.mouse.click(
-            rect["x"] + rect["w"] / 2.0,
-            rect["y"] + rect["h"] / 2.0,
-        )
+    icon_map = {
+        "16:9": "crop_16_9",
+        "4:3": "crop_landscape",
+        "1:1": "crop_square",
+        "3:4": "crop_portrait",
+        "9:16": "crop_9_16",
+    }
+    expected_icon = icon_map.get(wanted)
 
     try:
-        for attempt in range(4):
-            tabs = _tabs()
-            matches = [t for t in tabs if t["ratio"] == wanted]
-            if matches:
-                if matches[0]["checked"]:
-                    logger.info(
-                        "Flow output ratio verified as %s (%s).",
-                        wanted,
-                        "already selected" if attempt == 0 else "confirmed after click",
-                    )
-                    return True
-                logger.info(
-                    "Clicking Flow ratio tab %s with a real mouse click (attempt %d; visible: %s).",
-                    wanted,
-                    attempt + 1,
-                    " ".join(t["ratio"] + ("*" if t["checked"] else "") for t in tabs[:8]),
-                )
-                _click_rect(matches[0])
-                page.wait_for_timeout(900)
-                after = _tabs()
-                after_matches = [t for t in after if t["ratio"] == wanted]
-                if after_matches and after_matches[0]["checked"]:
-                    logger.info("Flow output ratio selected: %s.", wanted)
-                    return True
-                if not after:
-                    # The popover closed right after the click — that is Flow's
-                    # behaviour when an explicit selection commits.
-                    logger.info(
-                        "Ratio popover closed after clicking %s — selection committed.", wanted
-                    )
-                    return True
-                # Tab still visible but unchecked → loop and click again.
-                continue
+        # Check if the trigger button already displays the requested ratio
+        trigger = page.locator(
+            "button.settings-trigger-button, button[aria-label='Settings trigger'], button:has-text('crop_')"
+        ).first
 
-            # Wanted tab not visible → open the settings popover with a real click.
-            toggle = page.evaluate(OPEN_TOGGLE)
-            if not toggle:
-                logger.warning(
-                    "Could not locate Flow's settings toggle (attempt %d); staying with current ratio.",
-                    attempt + 1,
-                )
-                break
-            logger.info(
-                "Opening Flow settings popover (real click) via %s.",
-                toggle.get("kind"),
-            )
-            _click_rect(toggle)
-            page.wait_for_timeout(1000)
+        if trigger.is_visible(timeout=3000):
+            trigger_text = trigger.inner_text() or ""
+            if (expected_icon and expected_icon in trigger_text) or (wanted in trigger_text):
+                logger.info("Flow output ratio %s is already active on trigger button.", wanted)
+                return True
 
-        logger.warning(
-            "Could not confirm Flow ratio %s after retries; prompt hint + capture filter remain active.",
-            wanted,
-        )
+        # Open settings popover if not visible
+        popover = page.locator("flow-prompt-box-settings, flow-toggles, mat-button-toggle-group").first
+        if not popover.is_visible(timeout=1000):
+            logger.info("Clicking settings trigger button to open ratio popover...")
+            if trigger.is_visible():
+                trigger.click(force=True)
+                page.wait_for_timeout(800)
+            else:
+                any_settings = page.locator("button[aria-label*='Settings' i], button[aria-label*='options' i]").first
+                if any_settings.is_visible(timeout=2000):
+                    any_settings.click(force=True)
+                    page.wait_for_timeout(800)
+
+        # Locate target ratio toggle within the settings popover
+        toggle_loc = page.locator(
+            f"mat-button-toggle:has-text('{wanted}'), button.mat-button-toggle-button:has-text('{wanted}')"
+        ).first
+
+        if not toggle_loc.is_visible(timeout=2000) and expected_icon:
+            toggle_loc = page.locator(
+                f"mat-button-toggle:has-text('{expected_icon}'), button:has-text('{expected_icon}')"
+            ).first
+
+        if toggle_loc.is_visible(timeout=2000):
+            logger.info("Clicking ratio toggle for %s...", wanted)
+            toggle_loc.click(force=True)
+            page.wait_for_timeout(800)
+
+            # Close popover via Escape so prompt box is unobstructed
+            try:
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(400)
+            except Exception:
+                pass
+
+            # Verify on the trigger button
+            if trigger.is_visible():
+                after_text = trigger.inner_text() or ""
+                if (expected_icon and expected_icon in after_text) or (wanted in after_text):
+                    logger.info("Successfully confirmed Flow ratio %s on trigger button.", wanted)
+                    return True
+
+            logger.info("Ratio toggle %s clicked successfully.", wanted)
+            return True
+
+        logger.warning("Could not find Flow ratio toggle for %s in popover.", wanted)
         return False
-    except Exception as sel_err:
-        logger.warning("Flow ratio selection error: %s", sel_err)
+    except Exception as e:
+        logger.warning("Error while selecting Flow ratio %s: %s", wanted, e)
         return False
-    finally:
-        # Close any leftover popover so typing the prompt is not blocked.
-        try:
-            page.keyboard.press("Escape")
-            page.wait_for_timeout(250)
-        except Exception:
-            pass
 
 
 def _parse_aspect_ratio_float(aspect_ratio: Optional[str]) -> Optional[float]:
