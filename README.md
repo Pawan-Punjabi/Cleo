@@ -84,29 +84,54 @@ requires an overall score ≥ 0.85.
 * **Default engine (`pil`):** Pillow-based compositor using the shipped fonts
   (Playfair Display, Outfit, Plus Jakarta Sans, JetBrains Mono — OFL fonts in
   `backend/static/fonts/`). Byte-identical behavior to the original renderer.
-* **HTML engine (`html`, opt-in via `CLEO_RENDER_ENGINE=html`):** headless-Chromium rendering
+* **HTML engine (`html`, opt-in via `CLEO_RENDER_ENGINE=html`):** Headless-Chromium rendering
   (Playwright, pinned Chromium 156) of the **6 poster templates** in `templates/`
   (bold-editorial, minimal-premium, neo-brutalist, product-hero, sale-urgency, split-diagonal),
   each a frozen `template.html + style.css + manifest.json` triple bound through
   `app.render.template_binder` / `app.render.templates.TemplateResolver`. A decision layer
   (`app/render/decision.py`) derives per-ratio knobs from a six-factor design plan.
-* **Scene plates:** `templates/_scene-plates/` (desk / festive / kitchen / nature / studio ×
-  flat-lay / straight-on) provide photographic backgrounds for staged scenes and as fallbacks.
-* **Google Flow image generation (optional):** `app/llm/google_flow.py` + a Playwright profile
-  (`backend/data/google_flow_profile/`) drive browser-based Gemini image generation for AI
-  backdrops; `scripts/setup_google_flow.py` re-authenticates. Unauthenticated ⇒ deterministic
-  scenes are used instead (never a failure).
+* **Photographic Scene Plates & Staging Archetypes:** `templates/_scene-plates/`
+  (desk / festive / kitchen / nature / studio × flat-lay / straight-on) provide rich SVG + PNG
+  compositions for staged commercial backdrops and zero-cost offline fallbacks.
+* **Deterministic Badge Engine (`app/agents/badge_engine.py`):** Dynamically injects
+  urgency, trust, guarantee, and discount badges (pills, bursts, ribbons) with strict WCAG
+  contrast enforcement and multi-ratio coordinate scaling.
+* **Squint Gate Auditing (`app/cv_tools/squint_gate.py`):** Evaluates visual hierarchy through
+  perceptual Gaussian blur and saliency math, validating that the hero product immediately
+  draws the eye before final render sign-off.
 
-> **Canva Connect publishing is parked:** the v1 Canva integration lives in `_parked/canva/`
-> with its contract docs. Current CLEO renders stay product-side (URLs served by FastAPI) and
-> publishing to external destinations is on the roadmap.
+---
+
+## 🌐 Google Flow Automation Engine (Browser-Driven Image Gen)
+
+CLEO includes an automation engine (`backend/app/llm/google_flow.py`) that drives **Google Flow**
+(`https://flow.google.com/` / ImageFX) via Playwright with a persistent Chromium profile.
+
+* **Profile Directory:** `backend/data/google_flow_profile/` (stores your authenticated Google session).
+* **Zero-Quota Safe:** If unauthenticated or offline, CLEO automatically falls back to photographic
+  scene plates with zero pipeline errors.
+* **One-Time Authentication (CLI):**
+  ```bash
+  python backend/scripts/setup_google_flow.py
+  ```
+  *Launches a visible Chromium window. Sign into your Google account, verify that Google Flow loads,
+  and press Enter in the terminal to save the session.*
+* **Standalone Prompt Generation Test:**
+  ```bash
+  python backend/scripts/test_generate_flow.py
+  ```
+* **FastAPI Endpoints & Studio UI:**
+  - `GET /api/google-flow/status` — Live session status (authenticated vs needs login).
+  - `POST /api/google-flow/connect` — Triggers interactive login browser from the Studio UI.
+  - `POST /api/google-flow/cancel` — Cancels an in-progress login attempt.
+  - Accessible directly via the **Google Flow status button** in the top navigation header of the Studio.
 
 ---
 
 ## 🧩 Standalone Agents (no LangSmith, decoupled from the graph)
 
-`backend/app/agents/standalone/` contains the four agents again as **self-contained, individually
-runnable modules** — each with its own agent card (name / description / tools), prompt, LLM access
+`backend/app/agents/standalone/` contains the four agents as **self-contained, individually
+runnable modules** — each with its own agent card (name / description / tools), prompt, LLM access,
 and deterministic fallback:
 
 ```powershell
@@ -127,15 +152,15 @@ deterministic math and never consume quota.
 
 | Layer | Component | Notes |
 | :--- | :--- | :--- |
-| Backend API | FastAPI (Python 3.11) | `/api/generate-ad` (sync) and `POST /api/agent/chat` (SSE streaming) |
+| Backend API | FastAPI (Python 3.11) | `/api/generate-ad` (sync), `POST /api/agent/chat` (SSE streaming), `/api/google-flow/*` |
 | Orchestration | LangGraph cyclic StateGraph | 4 nodes + conditional self-correction loop |
 | LLM | `google-generativeai` via `app/llm/gemini.py` | Isolated module, streaming, model fallback chain, quota-safe |
 | Segmentation | `rembg` (U2-Net ONNX) | Local, zero API cost |
 | Color math | K-Means (`scikit-learn`) + OKLab notes | Dominant hex palette, perceptual harmonies |
 | Compliance | WCAG 2.1 luminance, 2D AABB, saliency, squint gate | `app/cv_tools/*` — all deterministic |
-| Rendering | Pillow (default) / Chromium HTML (opt-in) | 6 frozen templates + decision layer |
+| Rendering | Pillow (default) / Chromium HTML (opt-in) | 6 frozen templates + decision layer + badge engine |
 | Image gen | Google Flow (browser automation) | Optional, fallback to scene plates |
-| Frontend | React 19 + Vite + Tailwind | Glassmorphic studio: chat column, canvas, mixboard sidebar, brand kit vault |
+| Frontend | React 19 + Vite + Tailwind | Glassmorphic studio: chat column, canvas, mixboard sidebar, brief panel, brand kit vault |
 | Persistence | SQLite (`backend/data/cleo.db`) | Brand kits, tokens (Canva parked) |
 
 ---
@@ -149,7 +174,7 @@ cd backend
 python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-*Runs on `http://localhost:8000`; OpenAPI docs at `/docs`. GEMINI_API_KEY in `backend/.env` is
+*Runs on `http://localhost:8000`; OpenAPI docs at `/docs`. `GEMINI_API_KEY` in `backend/.env` is
 optional — without it CLEO runs entirely on its deterministic fallbacks.*
 
 ### 2. React dashboard
@@ -162,11 +187,25 @@ npm run dev
 
 *Runs on `http://localhost:3000` with API proxying configured in `vite.config.ts`.*
 
-### 3. Run the test suite
+### 3. Google Flow setup (optional)
+
+```bash
+python backend/scripts/setup_google_flow.py
+```
+
+### 4. Run the test suite
 
 ```bash
 cd backend
+# Run all tests
 python -m pytest tests/ -q
+
+# Or run specific feature suites
+python -m pytest tests/test_ep15_inputs.py -v       # Multi-ratio & design parameters
+python -m pytest tests/test_ep16_badge_engine.py -v # Deterministic badge engine
+python -m pytest tests/test_ep18_squint_gate.py -v  # Squint test visual hierarchy
+python -m pytest tests/test_standalone_agents.py -v # Standalone 4-agent suite
+python -m pytest tests/test_master_prompt.py -v     # Master prompt assembly
 ```
 
 ---
