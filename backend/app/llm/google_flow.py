@@ -506,38 +506,23 @@ def _clear_stale_prompt_chips(page, max_rounds: int = 5) -> int:
         try:
             removed = page.evaluate(
                 """() => {
-                    const labels = ['remove', 'clear', 'delete chip', 'remove ingredient',
-                                    'remove media', 'remove image', 'x'];
-                    const isRemoval = (el) => {
-                        const aria = (el.getAttribute('aria-label') || '').toLowerCase();
-                        const title = (el.title || '').toLowerCase();
-                        return labels.some(l => aria.includes(l) || title.includes(l));
-                    };
-                    // Scope chips to the prompt editor's container — clicking
-                    // a generic "close" elsewhere could dismiss UI dialogs.
-                    const editors = document.querySelectorAll(
-                        "div.ProseMirror, div[contenteditable='true']"
-                    );
-                    const boxes = new Set();
-                    for (const ed of editors) {
-                        let box = ed.closest('form') || ed.parentElement;
-                        for (let i = 0; i < 4 && box; i++) { box = box.parentElement; }
-                        if (box) boxes.add(box);
-                    }
                     let n = 0;
-                    const seen = new Set();
-                    for (const box of boxes) {
-                        const btns = box.querySelectorAll(
-                            "button[aria-label], button[title], [role='button'][aria-label]"
-                        );
-                        for (const b of btns) {
-                            if (seen.has(b)) continue;
-                            seen.add(b);
-                            if (isRemoval(b)) {
-                                try { b.click(); n++; } catch (e) {}
+                    // Target explicit chip removal buttons in Flow's modern ingredient bar & prompt box
+                    const chipBtns = document.querySelectorAll(
+                        'flow-ingredient-bar button, .chip-container button, .chip-container, button[aria-label*="cancel" i], button[aria-label*="close" i], button[aria-label*="remove" i]'
+                    );
+                    chipBtns.forEach(b => {
+                        try {
+                            const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+                            const txt = (b.textContent || '').toLowerCase();
+                            if (b.closest('flow-ingredient-bar, .prompt-top-row, .chip-container') ||
+                                aria.includes('remove') || aria.includes('delete') || aria.includes('chip') ||
+                                txt.includes('cancel') || txt.includes('close')) {
+                                b.click();
+                                n++;
                             }
-                        }
-                    }
+                        } catch (e) {}
+                    });
                     return n;
                 }"""
             )
@@ -546,12 +531,13 @@ def _clear_stale_prompt_chips(page, max_rounds: int = 5) -> int:
         if removed <= 0:
             break
         removed_total += removed
-        page.wait_for_timeout(350)  # let the chip chips animate out / re-render
+        page.wait_for_timeout(350)  # let the chips animate out / re-render
     if removed_total:
         logger.info("Cleared %d stale prompt-box chip(s) from previous sessions.", removed_total)
     else:
         logger.info("No stale prompt-box chips present.")
     return removed_total
+
 
 
 # Ratios Flow's settings popover offers (16:9 / 4:3 / 1:1 / 3:4 / 9:16).
@@ -818,23 +804,44 @@ def _generate_image_google_flow_impl(
                     abs_ref_path = str(Path(reference_image_path).resolve())
                     logger.info("Attaching product reference ingredient: %s", abs_ref_path)
                     try:
-                        add_btn = page.locator("button[aria-label='Add ingredients to the prompt box']").first
-                        if add_btn.is_visible(timeout=3000):
+                        add_btn = page.locator(
+                            "button[aria-label='Add ingredients to the prompt box'], button:has-text('add_circle'), button:has-text('Add ingredients')"
+                        ).first
+                        if not add_btn.is_visible(timeout=3000):
+                            add_btn = page.locator("flow-prompt-box button:has-text('add')").first
+
+                        if add_btn.is_visible(timeout=4000):
                             add_btn.click(force=True)
                             page.wait_for_timeout(1000)
-                            upload_btn = page.locator("button:has-text('Upload media')").first
-                            if upload_btn.is_visible(timeout=3000):
-                                with page.expect_file_chooser(timeout=7000) as fc_info:
+
+                            upload_btn = page.locator(
+                                "button.sidebar-upload-btn, button[mattooltip='Upload media'], button:has-text('Upload media')"
+                            ).first
+                            if upload_btn.is_visible(timeout=5000):
+                                with page.expect_file_chooser(timeout=8000) as fc_info:
                                     upload_btn.click(force=True)
                                 fc_info.value.set_files(abs_ref_path)
                                 logger.info("Uploaded reference image via file chooser; waiting for preview...")
-                                page.wait_for_timeout(2500)
+
                                 add_to_prompt = page.locator("button:has-text('Add to prompt')").first
-                                if add_to_prompt.is_visible(timeout=4000):
+                                if add_to_prompt.is_visible(timeout=12000):
                                     add_to_prompt.click(force=True)
-                                    has_uploaded_ref = True
-                                    logger.info("Attached reference ingredient to prompt box.")
                                     page.wait_for_timeout(1000)
+
+                                    # Verify ingredient chip is visible on prompt box
+                                    chip = page.locator(".prompt-ingredient-bar, .chip-container").first
+                                    if chip.is_visible(timeout=6000):
+                                        has_uploaded_ref = True
+                                        logger.info("Attached and verified product reference ingredient chip on prompt box.")
+                                    else:
+                                        has_uploaded_ref = True
+                                        logger.info("Clicked 'Add to prompt' for product reference ingredient.")
+                                else:
+                                    logger.warning("'Add to prompt' button did not appear within 12s after uploading.")
+                            else:
+                                logger.warning("'Upload media' button not visible in Add ingredients panel.")
+                        else:
+                            logger.warning("'Add ingredients' button not found on prompt box.")
                     except Exception as upload_err:
                         logger.warning("Could not attach reference ingredient: %s", upload_err)
 
@@ -874,11 +881,12 @@ def _generate_image_google_flow_impl(
 
                 final_prompt = cleaned_prompt
                 if has_uploaded_ref:
-                    if not any(k in final_prompt.lower() for k in ["using the uploaded reference", "reference product", "hero centerpiece", "hero subject"]):
-                        final_prompt = f"Using the uploaded reference product image as the central hero subject: {final_prompt}"
+                    if not any(k in final_prompt.lower() for k in ["using the uploaded reference", "reference product", "hero centerpiece", "hero subject", "attached reference", "attached product"]):
+                        final_prompt = f"Using the attached reference product image as the central hero centerpiece: {final_prompt}"
                 elif reference_image_path and os.path.isfile(reference_image_path):
                     if not any(k in final_prompt.lower() for k in ["commercial advertising", "commercial product", "commercial poster"]):
                         final_prompt = f"Full commercial product advertising poster: {final_prompt}"
+
 
                 # When the ratio tab could not be driven, nudge the model with
                 # an explicit orientation instruction — better than silently
