@@ -38,7 +38,7 @@ from app.db.engine import init_db
 
 app = FastAPI(
     title="Adaptive Multi-Modal Autonomous Ad Engine",
-    description="Multi-Agent Automated Ad Poster Studio powered by LangGraph and Algorithmic Computer Vision",
+    description="Multi-Agent Automated Ad Poster Studio powered by LangGraph and Google Flow Local Pipeline",
     version="2.0.0"
 )
 

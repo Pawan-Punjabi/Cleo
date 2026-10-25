@@ -41,11 +41,6 @@ def run_canvas_builder_agent(state: AdEngineState) -> AdEngineState:
     """
     active_var = state.get("active_variant", "A")
     variant_spec = state["variant_a_spec"] if active_var == "A" else state["variant_b_spec"]
-    prod_bbox = state.get("product_bbox", {})
-    clean_img_path = state.get("clean_image_path")
-    clean_img_paths = state.get("clean_image_paths") or ([clean_img_path] if clean_img_path else [])
-    raw_img_path = state.get("raw_image_path")
-    raw_paths = state.get("raw_image_paths") or ([raw_img_path] if raw_img_path else [])
 
     run_id = state.get("run_id") or f"run_{uuid.uuid4().hex[:8]}"
     state["run_id"] = run_id
@@ -107,8 +102,8 @@ def run_canvas_builder_agent(state: AdEngineState) -> AdEngineState:
                 variant_spec,
                 state.get("market_intelligence"),
                 ratio="1:1",
-                product_count=len(clean_img_paths),
-                product_bbox=prod_bbox,
+                product_count=0,
+                product_bbox={},
                 variant_role=active_var,
                 brand_kit=brand_kit,
                 category_map=category_slug_map(),
@@ -138,34 +133,17 @@ def run_canvas_builder_agent(state: AdEngineState) -> AdEngineState:
             except Exception as e:
                 logger.warning("Failed to load pre-generated AI backdrop from %s: %s", existing_path, e)
 
-    # Select reference image for multi-modal image generation (Google Flow / Image-to-Image)
-    # Prioritizes the user's authentic provided product image, falling back to clean cutout
+    # Product paths & geometry for canvas layout (no CV extraction required)
+    clean_img_paths = state.get("clean_image_paths") or ([state.get("clean_image_path")] if state.get("clean_image_path") else [])
+    raw_img_paths = state.get("raw_image_paths") or ([state.get("raw_image_path")] if state.get("raw_image_path") else [])
+    prod_bbox = state.get("product_bbox") or {"x": 0, "y": 0, "w": 500, "h": 500, "gaze_direction": "center"}
+
+    # Select user product photo for Google Flow reference image ingredient
     ref_image_path = None
-    candidate_refs = []
-    if raw_paths:
-        candidate_refs.extend(raw_paths)
-    if state.get("raw_image_path"):
-        candidate_refs.append(state.get("raw_image_path"))
-    if clean_img_paths:
-        candidate_refs.extend(clean_img_paths)
-    if state.get("clean_image_path"):
-        candidate_refs.append(state.get("clean_image_path"))
-
-    backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    upload_dir = os.path.join(backend_dir, "static", "uploads")
-
-    for cand in candidate_refs:
-        if cand and isinstance(cand, str):
-            cand_clean = cand.strip()
-            if os.path.isfile(cand_clean):
-                ref_image_path = os.path.abspath(cand_clean)
-                break
-            # Check relative to uploads directory if given as URL or relative filename
-            base = os.path.basename(cand_clean.split("?")[0])
-            joined = os.path.join(upload_dir, base)
-            if os.path.isfile(joined):
-                ref_image_path = os.path.abspath(joined)
-                break
+    for candidate in (*clean_img_paths, *raw_img_paths):
+        if candidate and os.path.isfile(candidate):
+            ref_image_path = candidate
+            break
 
     if ref_image_path:
         logger.info("Validated user product reference photo for Google Flow: %s", ref_image_path)
@@ -255,8 +233,8 @@ def run_canvas_builder_agent(state: AdEngineState) -> AdEngineState:
             # code-generated text/badge/button overlays entirely.
             layout["full_ai_poster"] = True
 
-        is_full_ai_poster = getattr(ai_posters, "is_full_ai_poster", False) or (ai_backdrop is not None and bool(not clean_img_paths))
-        render_clean_paths = [] if is_full_ai_poster else clean_img_paths
+        is_full_ai_poster = getattr(ai_posters, "is_full_ai_poster", False)
+        render_clean_paths = [] if is_full_ai_poster else []
         poster = engine.render(
             layout,
             template,

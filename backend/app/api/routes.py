@@ -8,33 +8,14 @@ import uuid
 from fastapi import APIRouter, File, UploadFile, Form, HTTPException
 from pydantic import BaseModel, Field
 
-def remove_background_and_segment(raw_path):
-    """Visual reference ingest without background removal.
-    The uploaded image is strictly used as visual reference for the model.
-    """
-    from PIL import Image
-    if isinstance(raw_path, str):
-        img = Image.open(raw_path).convert("RGBA")
-    elif hasattr(raw_path, "convert"):
-        img = raw_path.convert("RGBA")
-    else:
-        import io
-        img = Image.open(io.BytesIO(raw_path)).convert("RGBA")
-    bbox = {
-        "x": 0,
-        "y": 0,
-        "w": img.width,
-        "h": img.height,
-        "relative_x": 0.0,
-        "relative_y": 0.0,
-        "relative_w": 1.0,
-        "relative_h": 1.0,
-        "gaze_direction": "center",
-        "canvas_size": {"width": img.width, "height": img.height},
-    }
-    return img, bbox
-from app.cv_tools.color_palette import extract_color_palette, apply_brand_palette
-from app.cv_tools.wcag_contrast import audit_text_readability
+def apply_brand_palette(palette: dict, primary_hex: str, secondary_hex: str) -> dict:
+    """Apply brand kit hexes to palette without requiring CV extraction."""
+    pal = dict(palette or {})
+    pal["dominant_hex"] = primary_hex
+    pal["accent_hex"] = secondary_hex
+    pal["background_gradient"] = [primary_hex, secondary_hex]
+    return pal
+
 from app.agents.orchestrator import build_ad_engine_graph
 from app.db.engine import get_session
 from app.db.orm import BrandKit
@@ -175,30 +156,24 @@ async def ingest_product(
         with open(raw_path, "wb") as buffer:
             shutil.copyfileobj(f.file, buffer)
 
-        # Algorithmic background removal & bounding box detection
-        try:
-            clean_img, bbox = remove_background_and_segment(raw_path)
-            clean_img.save(clean_path, format="PNG")
-        except Exception:
-            from PIL import Image
-
-            # Same 10-key fallback shape as /api/ingest-url (DRIFT-EP10-03):
-            # saliency_sim.py mis-places the product on missing relative_*
-            # keys, so the fallback must never emit the 3-key dict.
-            img = Image.open(raw_path).convert("RGBA")
+        # Reference product photo ingest without algorithmic CV preprocessing
+        from PIL import Image
+        with Image.open(raw_path) as img:
+            w, h = img.width, img.height
             img.save(clean_path, format="PNG")
-            bbox = {
-                "x": 0,
-                "y": 0,
-                "w": img.width,
-                "h": img.height,
-                "relative_x": 0.0,
-                "relative_y": 0.0,
-                "relative_w": 1.0,
-                "relative_h": 1.0,
-                "gaze_direction": "center",
-                "canvas_size": {"width": img.width, "height": img.height},
-            }
+
+        bbox = {
+            "x": 0,
+            "y": 0,
+            "w": w,
+            "h": h,
+            "relative_x": 0.0,
+            "relative_y": 0.0,
+            "relative_w": 1.0,
+            "relative_h": 1.0,
+            "gaze_direction": "center",
+            "canvas_size": {"width": w, "height": h},
+        }
 
         raw_paths.append(raw_path)
         raw_urls.append(f"/static/uploads/{raw_filename}")
@@ -207,7 +182,13 @@ async def ingest_product(
         all_bboxes.append(bbox)
 
         if primary_palette is None:
-            primary_palette = extract_color_palette(clean_path, num_colors=5)
+            primary_palette = {
+                "dominant_hex": "#0f172a",
+                "accent_hex": "#38bdf8",
+                "palette": ["#0f172a", "#1e293b", "#38bdf8", "#f8fafc", "#64748b"],
+                "background_gradient": ["#020617", "#0f172a"],
+                "recommended_text_color": "#ffffff",
+            }
 
     return {
         "status": "success",

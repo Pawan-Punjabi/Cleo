@@ -10,14 +10,13 @@ from app.llm.gemini import complete_json, is_live
 def run_market_intelligence_agent(state: AdEngineState) -> AdEngineState:
     """
     Agent 1: Product & Market Intelligence Agent
-    - Scrapes / analyzes product specs & Unique Selling Proposition (USP)
-    - Extracts target audience demographic
-    - Combines with algorithmic color palette & moodboard recommendations
+    - Extracts target audience demographic from brief inputs
+    - Generates moodboard keywords and tone recommendations
+    - Uses default color palette (no algorithmic CV required)
     """
     prod_name = state["product_name"]
     prod_desc = state.get("product_description", "")
     offer_obj = state.get("offer_objective", "")
-    palette = state.get("palette_data", {})
 
     # EP-15 (REQ-15.1/15.2/15.3): user-supplied brief inputs. Empty strings add
     # no prompt lines and create no overrides, so the baseline prompt/output is
@@ -37,9 +36,7 @@ def run_market_intelligence_agent(state: AdEngineState) -> AdEngineState:
             Analyze this product for an automated high-converting ad campaign:
             Product Name: {prod_name}
             Offer / Objective: {offer_obj}
-            Description: {prod_desc}
-            Dominant Color: {palette.get('dominant_hex', '#1e293b')}
-            Accent Color: {palette.get('accent_hex', '#38bdf8')}{brief_context}
+            Description: {prod_desc}{brief_context}
 
             Return JSON with:
             - target_audience: string
@@ -58,7 +55,7 @@ def run_market_intelligence_agent(state: AdEngineState) -> AdEngineState:
         intel = complete_json("market_intelligence", prompt)
 
     if not intel:
-        # Structured deterministic intelligence analysis
+        # Structured deterministic intelligence analysis (no CV palette needed)
         intel = {
             "target_audience": f"Tech-savvy consumers & professionals interested in premium {prod_name}",
             "core_usp": f"Elevate your lifestyle with {prod_name} - engineered for performance & sleek aesthetics.",
@@ -78,12 +75,12 @@ def run_market_intelligence_agent(state: AdEngineState) -> AdEngineState:
     if tone_of_voice:
         intel["tone_of_voice"] = tone_of_voice
 
-    # Inject color harmony recommendations
+    # Default color palette (no algorithmic K-Means extraction)
     intel["brand_palette"] = {
-        "primary": palette.get("dominant_hex", "#1e293b"),
-        "accent": palette.get("accent_hex", "#38bdf8"),
-        "complementary": palette.get("complementary_hex", "#f43f5e"),
-        "gradient": palette.get("background_gradient", ["#0f172a", "#1e293b"])
+        "primary": "#1e293b",
+        "accent": "#38bdf8",
+        "complementary": "#f43f5e",
+        "gradient": ["#0f172a", "#1e293b"]
     }
 
     state["market_intelligence"] = intel

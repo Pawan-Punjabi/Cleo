@@ -3,8 +3,12 @@ import re
 
 from app.agents.state import AdEngineState, NEUTRAL_OVERRIDES
 from app.agents.badge_engine import apply_badge_engine
+<<<<<<< HEAD
 from app.cv_tools.typography_engine import canonical_family_key
 from app.llm.gemini import complete_json, is_live, stream_completion, stream_completion
+=======
+from app.llm.gemini import complete_json, is_live
+>>>>>>> ec94489 (refactor: eliminate CV factor across project and update README for Google Flow whole poster pipeline)
 
 logger = logging.getLogger(__name__)
 
@@ -229,13 +233,11 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
       and ``variant_b_spec`` (Urgency/Offer-focused) populated for backward
       compatibility (contract D4).
     - Enforces visual hierarchy rules (Z-pattern / F-pattern reading flow)
-    - Dynamically pairs typography & color contrast based on market intelligence
+    - Uses default color contrast (no algorithmic palette required)
     """
     intel = state["market_intelligence"]
     prod_name = state["product_name"]
     offer_obj = state.get("offer_objective", "")
-    palette = state.get("palette_data", {})
-    gaze_dir = state.get("product_bbox", {}).get("gaze_direction", "center")
 
     angles = _llm_six_angles_if_configured(prod_name, intel, offer_obj)
     if not angles or len(angles) < 6:
@@ -257,18 +259,21 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
     features = angles["feature_breakdown"]
     urgency = angles["direct_urgency"]
 
+    # Default gradients and colors (no algorithmic palette required)
+    DEFAULT_BG_GRADIENT = ["#0f172a", "#1e293b"]
+    DEFAULT_ACCENT_COLOR = "#38bdf8"
+    DEFAULT_TEXT_COLOR = "#ffffff"
+
     variant_a_spec = {
         "variant_id": "Variant A (Feature-Focused)",
         "headline": features["headline"],
         "subtext": features["subtext"],
         "discount_tag": features["discount_tag"],
         "cta_text": features["cta_text"],
-        "bg_gradient": list(
-            palette.get("background_gradient", ["#0f172a", "#1e293b"])
-        ),
-        "text_color": palette.get("recommended_text_color", "#ffffff"),
-        "accent_color": palette.get("accent_hex", "#38bdf8"),
-        "visual_hierarchy": f"F-Pattern Layout with gaze flow pointing {gaze_dir}",
+        "bg_gradient": DEFAULT_BG_GRADIENT,
+        "text_color": DEFAULT_TEXT_COLOR,
+        "accent_color": DEFAULT_ACCENT_COLOR,
+        "visual_hierarchy": "F-Pattern Layout with center gaze flow",
         "layout_overrides": dict(NEUTRAL_OVERRIDES),
     }
 
@@ -278,29 +283,16 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
         "subtext": urgency["subtext"],
         "discount_tag": urgency["discount_tag"],
         "cta_text": urgency["cta_text"],
-        "bg_gradient": [palette.get("dominant_hex", "#1e1b4b"), "#311b92"],
+        "bg_gradient": [DEFAULT_BG_GRADIENT[1], "#311b92"],
         "text_color": "#ffffff",
         "accent_color": "#fbbf24",  # Vibrant gold/amber for urgency
-        "visual_hierarchy": f"Z-Pattern Focal Jump with gaze flow pointing {gaze_dir}",
+        "visual_hierarchy": "Z-Pattern Focal Jump with center gaze flow",
         "layout_overrides": dict(NEUTRAL_OVERRIDES),
     }
 
     state["variant_a_spec"] = variant_a_spec
     state["variant_b_spec"] = variant_b_spec
-    # REQ-9.1 (governing decision, ARCH §8.1): with a kit present, Variant B
-    # also honors the brand — its colors come from the overridden palette,
-    # replacing the hardcoded purple/gold defaults. Variant A already
-    # derives from palette_data.
-    if state.get("brand_kit"):
-        variant_b_spec["bg_gradient"] = list(
-            palette.get("background_gradient", ["#0f172a", "#1e293b"])
-        )
-        variant_b_spec["accent_color"] = palette.get(
-            "accent_hex", variant_b_spec["accent_color"]
-        )
-        variant_b_spec["text_color"] = palette.get(
-            "recommended_text_color", variant_b_spec["text_color"]
-        )
+    # Default colors; brand kit overrides handled separately below
     state["variants"] = dict(angles)
     if not state.get("active_variant"):
         state["active_variant"] = "A"
@@ -332,8 +324,7 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
         str(intel.get("core_usp") or ""),
         resolved_arch,
     )
-    brand_kit = state.get("brand_kit") or {}
-    brand_name = brand_kit.get("brand_name", "").strip() if isinstance(brand_kit, dict) else ""
+    brand_name = state.get("brand_kit", {}).get("brand_name", "") if isinstance(state.get("brand_kit"), dict) else ""
     if brand_name and prod_name:
         kicker_text = f"{brand_name.upper()} • {prod_name.upper()}"
     elif prod_name:
@@ -351,8 +342,7 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
         "organic_nature": "outfit",
     }
     font_family_pref = (
-        canonical_family_key(brand_kit.get("font_family_preference") if isinstance(brand_kit, dict) else None)
-        or style_font_map.get(str(state.get("design_style", "")).lower().strip())
+        style_font_map.get(str(state.get("design_style", "")).lower().strip())
         or "plus_jakarta_sans"
     )
 
@@ -402,7 +392,6 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
         prod_name,
         state.get("product_description", ""),
         intel,
-        palette,
         resolved_arch,
         variant_a_spec.get("headline", ""),
         variant_a_spec.get("subtext", ""),
@@ -426,7 +415,6 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
         prod_name,
         state.get("product_description", ""),
         intel,
-        palette,
         resolved_arch,
         variant_b_spec.get("headline", ""),
         variant_b_spec.get("subtext", ""),
@@ -646,7 +634,6 @@ def _craft_commercial_image_prompt(
     prod_name: str,
     prod_desc: str,
     intel: dict,
-    palette: dict,
     archetype: str,
     headline: str = "",
     subtext: str = "",
@@ -665,11 +652,13 @@ def _craft_commercial_image_prompt(
     mood_tags: list[str] | str = "",
     aspect_ratio: str = "",
     chat_history: list[dict[str, str]] | None = None,
+    palette: dict | None = None,
+    **kwargs,
 ) -> str:
     """Delegates to compile_prompt_from_sidebar_inputs using the active sidebar parameters."""
     offer_combined = offer_obj or campaign_goal or headline
     desc_combined = prod_desc or intel.get("core_usp", "") or subtext
-    effective_custom_hex = custom_hex or (palette.get("accent_hex") if not color_theme else "")
+    effective_custom_hex = custom_hex or ("" if not color_theme else "")
     effective_mood = mood_tags if mood_tags else (tone_of_voice or intel.get("brand_tone", ""))
 
     base_prompt = compile_prompt_from_sidebar_inputs(
