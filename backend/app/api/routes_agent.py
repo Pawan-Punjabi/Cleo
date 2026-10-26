@@ -40,10 +40,12 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, field_validator
 
-from app.agents.orchestrator import build_ad_engine_graph
+from app.agents.orchestrator import build_chat_engine_graph
+from app.agents.planner import planner_wrapup_reply
 from app.api.routes import _load_brand_kit_or_404, _write_run_manifest
+from app.agent_runtime.chat_nodes import chat_node_overrides
 from app.agent_runtime.emitter import PING_FRAME, RunEmitter
-from app.agent_runtime.nodes import instrumented_node_overrides
+from app.db.chat_store import append_message, save_plan, upsert_session
 from app.cv_tools.color_palette import apply_brand_palette
 from app.llm.gemini import get_model_id, is_live
 
@@ -159,12 +161,66 @@ def _final_payload(final_state: dict) -> dict:
         "iteration_count": final_state.get("iteration_count", 1),
         "is_approved": final_state.get("is_approved", False),
         "self_correction_logs": final_state.get("self_correction_logs", []),
+        # Plan-first chat (additive): the live plan object — inspect/edit from
+        # any client that reads run.completed.final.
+        "plan": final_state.get("plan"),
     }
+
+
+def _context_from_req(req: AgentChatRequest) -> dict:
+    """The req's NEW product-context values for the session row (may be empty)."""
+    return {
+        "product_name": req.product_name.strip(),
+        "product_description": req.product_description.strip(),
+        "offer_objective": req.offer_objective.strip(),
+        "raw_image_path": req.raw_image_path.strip(),
+        "clean_image_path": req.clean_image_path.strip(),
+        "raw_image_paths": list(req.raw_image_paths or []),
+        "clean_image_paths": list(req.clean_image_paths or []),
+        "brand_id": req.brand_id.strip(),
+    }
+
+
+def _fold_session_text(req: AgentChatRequest, session_state: dict) -> tuple[str, str, str]:
+    """Latest-wins fold of req fields over the stored product context.
+
+    Blank req fields fall back to what the session already knows, so the
+    planner can co-plan across turns even when one message carries no context.
+    """
+    stored = (session_state or {}).get("product_context") or {}
+
+    def fold(value: str, stored_key: str) -> str:
+        return value.strip() or str(stored.get(stored_key) or "").strip()
+
+    product_name = fold(req.product_name, "product_name")
+    offer_objective = fold(req.offer_objective, "offer_objective")
+    product_description = fold(req.product_description, "product_description")
+    return product_name, offer_objective, product_description
 
 
 def _safe_error_message(exc: BaseException) -> str:
     """No secrets or stack noise on the wire: type name + short message."""
     return f"{type(exc).__name__}: {exc}"[:300]
+
+
+def _persist_turn(
+    session_id: str, run_id: str, final_state: dict, bot_replies: list[dict]
+) -> None:
+    """Record the turn's planner bubbles, specialist bubbles and live plan.
+
+    Best-effort after the terminal frame; user bubbles are appended pre-stream
+    (spec §9: client stop keeps everything persisted up to that point).
+    """
+    for text in final_state.get("planner_messages") or []:
+        append_message(session_id, "agent", text, agent_key="planner", run_id=run_id)
+    for reply in bot_replies or []:
+        append_message(
+            session_id, "agent", str(reply.get("text") or ""),
+            agent_key=reply.get("agent"), run_id=run_id,
+        )
+    plan = final_state.get("plan")
+    if plan is not None:
+        save_plan(session_id, plan)
 
 
 @router.post("/agent/chat")
@@ -208,9 +264,29 @@ async def agent_chat(req: AgentChatRequest):
 
     run_id = f"run_{uuid.uuid4().hex[:8]}"
 
+    # --- plan-first chat (spec §3, amendment §11) --------------------------
+    # Auto-create or fold the session: the studio generates `chat_*` ids
+    # client-side, so turn 1 must create the row (no hard session 404).
+    session_state = await asyncio.to_thread(
+        upsert_session, session_id, _context_from_req(req), req.product_name.strip()
+    )
+    await asyncio.to_thread(append_message, session_id, "user", req.message.strip())
+    stored = session_state.get("product_context") or {}
+    product_name = req.product_name.strip() or str(stored.get("product_name") or "").strip()
+    # Structured/stored context wins over the message-folded text; the raw
+    # message stays in state["user_message"] for the planner either way.
+    if req.offer_objective.strip():
+        offer_objective = req.offer_objective.strip()
+    elif str(stored.get("offer_objective") or "").strip():
+        offer_objective = str(stored.get("offer_objective")).strip()
+    if req.product_description.strip():
+        product_description = req.product_description.strip()
+    elif str(stored.get("product_description") or "").strip():
+        product_description = str(stored.get("product_description")).strip()
+
     initial_state = {
         "run_id": run_id,
-        "product_name": req.product_name,
+        "product_name": product_name,
         "offer_objective": offer_objective,
         "product_description": product_description,
         "raw_image_path": raw_paths[0] if raw_paths else None,
@@ -269,17 +345,24 @@ async def agent_chat(req: AgentChatRequest):
         "copy_layout": req.copy_layout,
         "mood_tags": req.mood_tags,
         "aspect_ratio": req.aspect_ratio,
+        # Plan-first chat (spec §3/§4): the routing inputs ride in state.
+        "plan": session_state.get("plan"),
+        "assigned_agents": [],
+        "user_message": req.message.strip(),
+        "planner_intent": None,
+        "planner_messages": [],
         # NOTE: no second "ratios" key here — the ratio selection is set once
         # above (§ Input spec #20). A duplicate literal silently overwrote it
         # with [aspect_ratio] and unrequested canonical ratios rendered.
     }
 
     emitter = RunEmitter(run_id)
-    graph = build_ad_engine_graph(node_overrides=instrumented_node_overrides(emitter))
+    graph = build_chat_engine_graph(node_overrides=chat_node_overrides(emitter))
 
     async def _producer() -> None:
-        """Drive one graph run, merging updates, then emit run.completed."""
+        """Drive one chat-graph run, merging updates, then emit run.completed."""
         final_state: dict = dict(initial_state)
+        bot_replies: list[dict] = []
         try:
             async for update in graph.astream(initial_state, stream_mode=["updates"]):
                 # stream_mode as a list yields (mode, {node: delta}) tuples
@@ -290,6 +373,14 @@ async def agent_chat(req: AgentChatRequest):
                     for node_delta in chunk.values():
                         if isinstance(node_delta, dict):
                             final_state.update(node_delta)
+                            if node_delta.get("bot_reply"):
+                                bot_replies.append(node_delta["bot_reply"])
+            # Amendment §11.2: the planner closes an execute turn in chat with
+            # a status summary + two-option next move.
+            if final_state.get("assigned_agents"):
+                wrapup = planner_wrapup_reply(final_state)
+                emitter.agent_message("planner", "Planner", wrapup)
+                final_state.setdefault("planner_messages", []).append(wrapup)
             run_id_final = final_state.get("run_id", run_id)
             await asyncio.to_thread(_write_run_manifest, run_id_final, final_state)
             emitter.run_completed(
@@ -298,10 +389,22 @@ async def agent_chat(req: AgentChatRequest):
                 iteration_count=int(final_state.get("iteration_count", 1)),
                 final=_final_payload(final_state),
             )
+            await asyncio.to_thread(
+                _persist_turn, session_id, run_id, final_state, bot_replies
+            )
         except Exception as exc:  # hard failure only (A8)
             logger.exception("agent chat run %s failed", run_id)
             emitter.log_line("error", f"Run failed: {_safe_error_message(exc)}")
             emitter.run_error("agent_failed", _safe_error_message(exc), agent=None, retryable=True)
+            try:
+                await asyncio.to_thread(
+                    _persist_turn, session_id, run_id,
+                    {"planner_messages": final_state.get("planner_messages") or [],
+                     "plan": None},
+                    [],
+                )
+            except Exception:
+                logger.exception("chat turn persistence failed after run error")
         finally:
             emitter.finish()
 

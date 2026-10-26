@@ -259,68 +259,83 @@ def test_chat_without_product_is_400_product_required(client):
     assert resp.json()["detail"]["code"] == "product_required"
 
 
-def test_chat_stream_order_and_terminal(client, renders_dir, tmp_path):
-    """Happy path (fallback mode): frames in order, one terminal run.completed."""
-    product = tmp_path / "clean.png"
+def test_chat_plan_first_conversation(client, renders_dir, tmp_path):
+    """Plan-first conversation: turn 1 proposes (no agents), turn 2 executes."""
     from PIL import Image
 
+    product = tmp_path / "clean.png"
     Image.new("RGB", (32, 32), (160, 40, 40)).save(product, format="PNG")
 
-    payload = dict(
+    base = dict(
         CHAT_PAYLOAD_BASE,
         session_id="chat_1a2b3c4d",
-        message="Bold launch push for the launch week bundle",
         clean_image_paths=[str(product)],
+        ratios=["1:1", "9:16"],  # keep the run cheap; ratios honored elsewhere
     )
-    frames = []
 
-    with client.stream("POST", "/api/agent/chat", json=payload) as resp:
-        assert resp.status_code == 200
-        assert resp.headers["content-type"].startswith("text/event-stream")
-        event = None
-        for raw_line in resp.iter_lines():
-            line = raw_line.strip()
-            if line.startswith("event: "):
-                event = line[len("event: "):]
-            elif line.startswith("data: ") and event is not None:
-                frames.append((event, json.loads(line[len("data: "):])))
-                event = None
-            elif line.startswith(":"):
-                continue  # ping comment line, never parsed as an event
+    # --- turn 1: a creative brief proposes the plan, no agent runs ----------
+    turn1 = _stream_frames(client, dict(base, message="Bold launch push for the launch week bundle"))
+    names1 = [name for name, _ in turn1]
+    assert names1 == [
+        "run.started", "plan.updated", "agent.message", "agent.message", "run.completed",
+    ]
 
-    names = [name for name, _ in frames]
-    assert names[0] == "run.started"
-    assert names[-1] == "run.completed"
-    assert names.count("run.error") == 0
-    assert names.count("run.completed") == 1
-    assert not any(n.startswith("run.") and n not in ("run.started", "run.completed") for n in names)
+    plan = turn1[1][1]["plan"]
+    assert plan["awaits"] == "approval"
+    assert [s["agent"] for s in plan["steps"]] == [
+        "market_intel", "art_director", "canvas_builder", "compliance_critic",
+    ]
+    assert all(s["status"] == "pending" for s in plan["steps"])
+    assert not any(n == "agent.started" for n in names1)  # suppression: nothing assigned
+    # run.started still carries every A1-A3 field; fallback declared up front
+    assert turn1[0][1]["llm_mode"] == "fallback"
+    assert turn1[0][1]["session_id"] == "chat_1a2b3c4d"
+    assert turn1[0][1]["ratios"] == ["1:1", "9:16"]
+    assert turn1[0][1]["brand_id"] == ""
+    assert turn1[0][1]["active_variant"] == "A"
+    # run.completed.final carries the live plan (additive key)
+    assert turn1[-1][1]["final"]["plan"] == plan
 
-    seqs = [d["seq"] for _, d in frames]
-    assert seqs == list(range(1, len(seqs) + 1))
+    # --- turn 2: approval executes exactly the plan's steps -----------------
+    turn2 = _stream_frames(client, dict(base, message="approved, go ahead"))
+    names2 = [name for name, _ in turn2]
+    assert names2[0] == "run.started"
+    assert names2[-1] == "run.completed"
+    assert names2.count("run.error") == 0
+    assert names2.count("run.completed") == 1
+    assert names2.count("plan.updated") == 0  # execute turns update steps, not the card
 
-    started = [d for n, d in frames if n == "agent.started"]
-    completed = [d for n, d in frames if n == "agent.completed"]
+    started = [d for n, d in turn2 if n == "agent.started"]
     assert [s["agent"] for s in started] == [
         "market_intelligence", "art_director", "canvas_builder", "compliance_critic",
     ]
-    assert len(started) == len(completed)
-    assert all(d["message"] for d in completed)
+    assert len(started) == len([d for n, d in turn2 if n == "agent.completed"])
 
-    # base64 policy: no rendered_images anywhere on the wire
-    assert '"rendered_images"' not in json.dumps(frames)
+    approved = [d for n, d in turn2 if n == "step.updated" and d["status"] == "approved"]
+    assert [d["step_id"] for d in approved] == ["step-1", "step-2", "step-3", "step-4"]
+    done = [d for n, d in turn2 if n == "step.updated" and d["status"] == "done"]
+    assert [d["step_id"] for d in done] == ["step-1", "step-2", "step-3", "step-4"]
 
-    # run.started carries every A1-A3 field; fallback declared up front
-    assert frames[0][1]["llm_mode"] == "fallback"
-    assert frames[0][1]["session_id"] == "chat_1a2b3c4d"
-    assert frames[0][1]["ratios"] == ["1:1", "9:16", "16:9", "A4"]
-    assert frames[0][1]["brand_id"] == ""
-    assert frames[0][1]["active_variant"] == "A"
+    # every specialist bubbles in character, planner opens and closes the turn
+    bubbles = [d for n, d in turn2 if n == "agent.message"]
+    speakers = [b["agent"] for b in bubbles]
+    assert speakers[0] == "planner"  # execute ack
+    assert speakers[-1] == "planner"  # wrap-up with choice prompt
+    for key in ("market_intelligence", "art_director", "canvas_builder", "compliance_critic"):
+        assert key in speakers, speakers
 
-    rc = frames[-1][1]
+    seqs = [d["seq"] for _, d in turn2]
+    assert seqs == list(range(1, len(seqs) + 1))
+
+    rc = turn2[-1][1]
     assert isinstance(rc["final"], dict)
-    assert "rendered_images" not in rc["final"]
-    assert set(rc["final"]["rendered_image_urls"]) == {"1:1", "9:16", "16:9", "A4"}
+    assert '"rendered_images"' not in json.dumps(turn2)  # base64 policy holds
+    assert set(rc["final"]["rendered_image_urls"]) == {"1:1", "9:16"}
     assert rc["is_approved"] is rc["final"]["is_approved"]
+
+    plan_out = rc["final"]["plan"]
+    assert plan_out["awaits"] is None  # cleared on a successful execute
+    assert {s["status"] for s in plan_out["steps"]} == {"done"}
 
 
 def _stream_frames(client, payload):
@@ -339,23 +354,25 @@ def _stream_frames(client, payload):
 
 
 def test_chat_honors_requested_ratios(client, renders_dir, tmp_path):
-    """Input spec #20: a narrowed ratio selection must reach the renderer."""
+    """Input spec #20: a narrowed ratio selection reaches the renderer, and the
+    chat plan carries it from propose to execute."""
     from PIL import Image
 
     product = tmp_path / "clean.png"
     Image.new("RGB", (32, 32), (160, 40, 40)).save(product, format="PNG")
 
-    payload = dict(
+    base = dict(
         CHAT_PAYLOAD_BASE,
         session_id="chat_ratio1",
-        message="Bold launch push for the launch week bundle",
         clean_image_paths=[str(product)],
         ratios=["1:1", "9:16"],
     )
-    frames = _stream_frames(client, payload)
+    turn1 = _stream_frames(client, dict(base, message="Bold launch push"))
+    assert turn1[0][1]["ratios"] == ["1:1", "9:16"]
+    assert turn1[1][1]["plan"]["ratios"] == ["1:1", "9:16"]
 
-    assert frames[0][1]["ratios"] == ["1:1", "9:16"]
-    assert set(frames[-1][1]["final"]["rendered_image_urls"]) == {"1:1", "9:16"}
+    turn2 = _stream_frames(client, dict(base, message="approved, go ahead"))
+    assert set(turn2[-1][1]["final"]["rendered_image_urls"]) == {"1:1", "9:16"}
 
 
 def test_chat_accepts_optional_scene_without_failing(client, renders_dir, tmp_path):
@@ -365,21 +382,23 @@ def test_chat_accepts_optional_scene_without_failing(client, renders_dir, tmp_pa
     product = tmp_path / "clean.png"
     Image.new("RGB", (32, 32), (160, 40, 40)).save(product, format="PNG")
 
-    payload = dict(
+    base = dict(
         CHAT_PAYLOAD_BASE,
         session_id="chat_scene1",
-        message="Bold launch push for the launch week bundle",
         clean_image_paths=[str(product)],
         scene={"family": "Studio", "framing": "flat-lay"},
         ratios=["1:1"],
     )
-    frames = _stream_frames(client, payload)
+    turn1 = _stream_frames(client, dict(base, message="Bold launch push"))
+    names1 = [n for n, _ in turn1]
+    assert names1[-1] == "run.completed"
+    assert "run.error" not in names1
 
-    names = [name for name, _ in frames]
-    assert names[0] == "run.started"
-    assert names[-1] == "run.completed"
-    assert "run.error" not in names
-    assert set(frames[-1][1]["final"]["rendered_image_urls"]) == {"1:1"}
+    turn2 = _stream_frames(client, dict(base, message="approved, go ahead"))
+    names2 = [n for n, _ in turn2]
+    assert names2[-1] == "run.completed"
+    assert "run.error" not in names2
+    assert set(turn2[-1][1]["final"]["rendered_image_urls"]) == {"1:1"}
 
 
 def test_unresolvable_scene_family_is_accepted_then_degrades():

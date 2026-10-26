@@ -110,3 +110,12 @@ class AdEngineState(TypedDict):
     copy_layout: Optional[str]
     mood_tags: Optional[list[str]]
     aspect_ratio: Optional[str]
+
+    # Plan-first chat router (spec plan-first-chat-router §3/§4). Additive;
+    # the sync /api/generate-ad pipeline never reads or writes these — chat
+    # turns carry them, absent keys behave as None/[] everywhere.
+    plan: Optional[dict[str, Any]]          # live plan object or None
+    assigned_agents: Optional[list[str]]    # routing table for this turn
+    user_message: Optional[str]             # the raw chat turn text
+    planner_intent: Optional[str]           # plan_propose|amend|execute|chit
+    planner_messages: Optional[list[str]]   # planner chat bubbles this turn

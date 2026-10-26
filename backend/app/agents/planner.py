@@ -378,3 +378,162 @@ def planner_reply(kind: str, plan: Optional[dict], extra: str = "") -> str:
         if text:
             return text.strip()[:800]
     return planner_reply_fallback(kind, plan, extra)
+
+
+# --------------------------------------------------------------------------- #
+# Choice prompts (amendment v1.1 §11.2): every turn closes with one concrete
+# two-option next action, drawn from session state.
+# --------------------------------------------------------------------------- #
+
+def _choice_prompt(plan: Optional[dict]) -> str:
+    plan = plan or {}
+    steps = plan.get("steps") or []
+    pending = [s for s in steps if s.get("status") in ("pending", "failed")]
+    done = [s for s in steps if s.get("status") == "done"]
+    if not steps:
+        return "What should the campaign say first — check the audience, or go straight to the creative?"
+    if not pending:
+        return "All steps are done. Want another run at the same plan, or should we draft a fresh version?"
+    first = pending[0]
+    if done:
+        return (
+            f"Approve the remaining steps ({', '.join(s['id'] for s in pending)}), "
+            "or tell me what to change first?"
+        )
+    return f"Approve all of it to start, or adjust something like {first['instruction'].lower()} first?"
+
+
+def _clarify_prompt(context: dict) -> str:
+    missing = []
+    if not (context.get("product_name") or "").strip():
+        missing.append("what the product is")
+    if not (context.get("offer_objective") or "").strip() and not (
+        context.get("product_description") or ""
+    ).strip():
+        missing.append("what the campaign should achieve")
+    return (
+        "I can draft the plan right away, but I'm missing "
+        + " and ".join(missing)
+        + " — tell me those and I'll propose steps."
+    )
+
+
+def _execute_ack(plan: Optional[dict], step_ids: list[str], assigned: list[str]) -> str:
+    names = ", ".join(DISPLAY_NAMES.get(a, a) for a in assigned)
+    return (
+        f"On it — approving {', '.join(step_ids)} and routing to {names}."
+        if step_ids and assigned
+        else "On it — flowing the approved steps to the studio bots."
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Graph node #0 (pure — no emitter; chat_nodes.py wraps it with SSE frames)
+# --------------------------------------------------------------------------- #
+
+_CONTEXT_KEYS = ("product_name", "product_description", "offer_objective")
+
+
+def run_planner_node(state: dict) -> dict:
+    """Classify → co-plan / amend / select steps / converse. Returns updates."""
+    message = (state.get("user_message") or "").strip()
+    plan = state.get("plan")
+    context = {key: state.get(key) or "" for key in _CONTEXT_KEYS}
+
+    decision = classify_intent(message, plan)
+    intent = decision["intent"]
+
+    updates: dict[str, Any] = {
+        "planner_intent": intent,
+        "planner_messages": [],
+        "assigned_agents": [],
+        "user_message": message,
+    }
+
+    if intent == "execute":
+        step_ids = decision.get("step_ids") or []
+        working = dict(plan or {})
+        for step in working.get("steps") or []:
+            # named steps re-open even done ones (an explicit re-approval);
+            # auto-selected "all pending" only ever picks pending/failed
+            if step.get("id") in step_ids and step.get("status") in ("pending", "failed", "done"):
+                step["status"] = "approved"
+        working["awaits"] = None
+        assigned = []
+        for step in working.get("steps") or []:
+            if step.get("id") in step_ids and step.get("agent") not in assigned:
+                assigned.append(step.get("agent"))
+        updates["plan"] = working
+        updates["assigned_agents"] = [a for a in assigned if a]
+        updates["approved_step_ids"] = [
+            s["id"]
+            for s in working.get("steps") or []
+            if s.get("id") in step_ids and s.get("status") == "approved"
+        ]
+        updates["planner_messages"] = [_execute_ack(working, step_ids, updates["assigned_agents"])]
+        return updates
+
+    if intent == "amend":
+        new_plan = amend_plan(plan, message, context)
+        updates["plan"] = new_plan
+        updates["planner_messages"] = [
+            planner_reply("amend", new_plan),
+            _choice_prompt(new_plan),
+        ]
+        return updates
+
+    if intent == "chit":
+        updates["planner_messages"] = [planner_reply("chit", plan, extra=message)]
+        return updates
+
+    # plan_propose (the default)
+    if not (context.get("product_name") or "").strip() and not (
+        context.get("product_description") or ""
+    ).strip():
+        # Amendment §11.1: clarify before fabricating — no plan card yet.
+        updates["planner_messages"] = [_clarify_prompt(context)]
+        return updates
+
+    new_plan = draft_plan(context, state.get("ratios"))
+    updates["plan"] = new_plan
+    updates["planner_messages"] = [
+        planner_reply("propose", new_plan),
+        _choice_prompt(new_plan),
+    ]
+    return updates
+
+
+# --------------------------------------------------------------------------- #
+# Planner wrap-up (amendment §11.2): the closing voice after an execute turn.
+# --------------------------------------------------------------------------- #
+
+def planner_wrapup_reply(final_state: dict) -> str:
+    """Status summary + two-option next move, in the planner's voice."""
+    plan = final_state.get("plan") or {}
+    steps = plan.get("steps") or []
+    done_count = sum(1 for s in steps if s.get("status") == "done")
+    pending = [s for s in steps if s.get("status") in ("pending", "failed")]
+    report = final_state.get("compliance_report") or {}
+    approved = bool(report.get("is_approved"))
+    score = report.get("overall_score")
+    renders = len(final_state.get("rendered_image_urls") or {})
+
+    lines = [f"Round complete — {done_count} step(s) done."]
+    if renders:
+        lines.append(f"{renders} render(s) are live in the review panel.")
+    if report:
+        lines.append(
+            f"Quality audit at {score} — {'ship-ready' if approved else 'flagged for fixes'}."
+        )
+    if report and not approved:
+        lines.append(
+            "Have Canvas rebuild with the flagged fixes, or revise the design direction first?"
+        )
+    elif pending:
+        lines.append(
+            f"Remaining: {', '.join(s['id'] for s in pending)}. "
+            "Approve them now, or pause and adjust?"
+        )
+    else:
+        lines.append("Want another pass at the same plan, or a fresh draft?")
+    return " ".join(lines)

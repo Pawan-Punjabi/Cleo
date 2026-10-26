@@ -204,3 +204,32 @@ class RunEmitter:
             "run.error",
             {"code": code, "message": message, "agent": agent, "retryable": bool(retryable)},
         )
+
+    # ------------------------------------------------------------------ #
+    # plan-first chat events (ADDITIVE; spec plan-first-chat-router §7,
+    # amendment v1.1 §11). The locked §5.3 vocabulary above is untouched;
+    # old clients ignore unknown event names.
+    # ------------------------------------------------------------------ #
+
+    def plan_updated(
+        self, plan: dict[str, Any], awaits: Optional[str] = None
+    ) -> None:
+        """A freshly proposed or amended plan (propose/amend turns only)."""
+        self._enqueue(
+            "plan.updated",
+            {"plan": plan, "awaits": awaits if plan else None},
+        )
+
+    def step_updated(self, step_id: str, agent: str, status: str) -> None:
+        """One plan step lifecycle tick (approved/running/done/failed)."""
+        self._enqueue(
+            "step.updated",
+            {"step_id": step_id, "agent": agent, "status": status},
+        )
+
+    def agent_message(self, agent: str, display_name: str, text: str) -> None:
+        """One bot-branded chat bubble (planner or specialist, in-character)."""
+        self._enqueue(
+            "agent.message",
+            {"agent": agent, "display_name": display_name, "text": text},
+        )

@@ -348,7 +348,7 @@ def test_route_seeds_ep15_fields_into_initial_state(client, tmp_path, monkeypatc
                 yield None
 
     monkeypatch.setattr(
-        routes_agent, "build_ad_engine_graph", lambda **_: _FakeGraph()
+        routes_agent, "build_chat_engine_graph", lambda **_: _FakeGraph()
     )
     monkeypatch.setattr(routes_agent, "_write_run_manifest", lambda *a, **k: None)
 
