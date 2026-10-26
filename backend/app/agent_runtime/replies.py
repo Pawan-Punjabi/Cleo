@@ -2,8 +2,8 @@
 
 Each assigned specialist posts ONE in-character bubble right after its agent
 frames, composed from that node's step outputs (the returned state). D-10:
-templed here and guaranteed non-empty; the LLM polish path arrives with
-Phase D and always degrades to these templates.
+templated here and guaranteed non-empty; live mode (Phase D) polishes the
+same voice over the same facts and always degrades to these templates.
 
 The closing choice prompt ("Want Canvas to rebuild with the fixes, or revise
 the design direction first?") belongs to the PLANNER wrap-up, which follows
@@ -13,9 +13,11 @@ with four competing questions.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from app.agents.planner import DISPLAY_NAMES
+from app.llm.gemini import is_live, stream_completion
 
 
 def _fmt(value: Any) -> str:
@@ -80,6 +82,79 @@ _REPLY_BUILDERS = {
     "canvas_builder": _reply_canvas_builder,
     "compliance_critic": _reply_compliance_critic,
 }
+
+# Amendment §11 (in-character voices, D-10-degradable). The template builders
+# above are the guaranteed baseline; live mode asks for a polished version of
+# the same brief — same register, same facts, never new facts.
+_REPLY_VOICES = {
+    "market_intelligence": (
+        "You are the studio's Market Intelligence bot speaking to the client in chat. "
+        "2-3 sentences, strategist voice: what the brief reads as, the audience and the "
+        "cut-through angle. Plain words, no JSON, no bullet lists."
+    ),
+    "art_director": (
+        "You are the studio's Art Director bot speaking to the client in chat. "
+        "2-3 sentences, creative lead voice: the campaign angle(s) you wrote and the "
+        "headline you bet on. Plain words, no JSON."
+    ),
+    "canvas_builder": (
+        "You are the studio's production engineer bot speaking to the client in chat. "
+        "2-3 sentences: what you rendered and where it landed (the review panel). "
+        "Plain words, no JSON."
+    ),
+    "compliance_critic": (
+        "You are the studio's QA director bot speaking to the client in chat. "
+        "2-3 sentences: the audit verdict and score, and what (if anything) needs a fix. "
+        "Plain words, no JSON."
+    ),
+}
+
+
+def _context_brief(agent: str, state_out: dict[str, Any]) -> str:
+    """The step outputs the reply may reference (facts only, trimmed)."""
+    briefs: dict[str, dict[str, Any]] = {
+        "market_intelligence": {
+            "target_audience": (state_out.get("market_intelligence") or {}).get("target_audience"),
+            "core_usp": (state_out.get("market_intelligence") or {}).get("core_usp"),
+        },
+        "art_director": {
+            "active_variant": state_out.get("active_variant"),
+            "headline": (state_out.get("variant_a_spec") or {}).get("headline"),
+            "angles": list((state_out.get("variants") or {}).keys()),
+        },
+        "canvas_builder": {
+            "rendered_ratios": list((state_out.get("rendered_image_urls") or {}).keys()),
+        },
+        "compliance_critic": {
+            "overall_score": (state_out.get("compliance_report") or {}).get("overall_score"),
+            "is_approved": (state_out.get("compliance_report") or {}).get("is_approved"),
+        },
+    }
+    try:
+        return json.dumps(briefs.get(agent) or {}, ensure_ascii=False, default=str)[:1200]
+    except Exception:
+        return "{}"
+
+
+def compose_specialist_reply(agent: str, state_out: dict[str, Any]) -> str:
+    """Template baseline; live mode polishes the same voice over the deltas.
+
+    Runs inside ``asyncio.to_thread`` with the run's emitter bound as
+    ``current_emitter``, so ``llm.delta`` frames ride the stream exactly like
+    the node work itself (spec §6: replies ride the stream as agent.message).
+    """
+    template = specialist_reply(agent, {}, state_out or {})  # D-10 floor first
+    if not is_live() or agent not in _REPLY_VOICES:
+        return template
+    prompt = (
+        _REPLY_VOICES[agent]
+        + "\nStep outputs (facts you may reference):\n"
+        + _context_brief(agent, state_out or {})
+    )
+    text = stream_completion(agent, prompt)
+    if not text or not text.strip():
+        return template
+    return text.strip()[:600]
 
 
 def specialist_reply(agent: str, state_in: dict[str, Any], state_out: dict[str, Any]) -> str:

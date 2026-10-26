@@ -22,9 +22,9 @@ import asyncio
 import logging
 from typing import Any, Callable
 
-from app.agent_runtime.emitter import RunEmitter
+from app.agent_runtime.emitter import RunEmitter, current_emitter
 from app.agent_runtime.nodes import NODE_TO_AGENT, instrumented_node_overrides
-from app.agent_runtime.replies import specialist_reply
+from app.agent_runtime.replies import compose_specialist_reply
 from app.agents.planner import DISPLAY_NAMES, run_planner_node
 
 logger = logging.getLogger(__name__)
@@ -46,10 +46,15 @@ def make_planner_override(emitter: RunEmitter) -> Callable[[dict], Any]:
     """Planner node that speaks: plan.updated / step.updated(approved) + bubbles."""
 
     async def wrapped(state: dict) -> dict:
-        result = dict(await asyncio.to_thread(run_planner_node, state) or {})
+        # Figure the planner's emitter binding so its live-mode LLM bubbles
+        # stream llm.delta frames like every other Gemini call in the run.
+        current_emitter.set(emitter)
+        try:
+            result = dict(await asyncio.to_thread(run_planner_node, state) or {})
+        finally:
+            current_emitter.set(None)
         intent = result.get("planner_intent")
         plan = result.get("plan")
-
         if intent in ("plan_propose", "amend") and plan:
             emitter.plan_updated(plan, plan.get("awaits"))
         elif intent == "execute" and plan:
@@ -98,7 +103,12 @@ def _specialist_override(node_id: str, instrumented: Callable[[dict], Any], emit
         if touched:
             merged["plan"] = merged_plan
 
-        reply = specialist_reply(agent, state, merged)
+        # Phase D: template floor first, then the live polish (llm.delta rides)
+        current_emitter.set(emitter)
+        try:
+            reply = await asyncio.to_thread(compose_specialist_reply, agent, merged)
+        finally:
+            current_emitter.set(None)
         emitter.agent_message(agent, display, reply)
         merged["bot_reply"] = {"agent": agent, "text": reply}
         return merged
