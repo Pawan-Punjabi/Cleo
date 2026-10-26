@@ -53,7 +53,19 @@ Rather than relying on fragile local computer vision (CV) segmentation, bounding
 
 ## 🏗️ The 4-Agent Refinement Pipeline (LangGraph)
 
-Implemented as a cyclic `StateGraph` in `backend/app/agents/orchestrator.py` sharing one `AdEngineState` dict; the streaming chat pipeline (`POST /api/agent/chat`) runs the same graph and emits `CLEO-SSE-Chat-Pipeline/1` events per step.
+Implemented as a cyclic `StateGraph` in `backend/app/agents/orchestrator.py` sharing one `AdEngineState` dict. The sync run (`POST /api/generate-ad`) executes all four agents unconditionally; the streaming chat pipeline (`POST /api/agent/chat`) is **plan-first** (see below) and emits `CLEO-SSE-Chat-Pipeline/1` events per step.
+
+### 💬 Plan-first chat (Planning Router v1)
+
+Chat is a co-planning studio, not a fire-and-forget pipeline. A **Planner** agent (graph node #0, `agents/planner.py`) classifies every turn into `plan_propose | amend | execute | chit`:
+
+- **plan_propose / amend** — drafts (or edits) a versioned campaign **plan JSON** (goal, audience, ratios, four steps `market_intel → art_director → canvas_builder → compliance_critic`) and posts it as a plan card. No agents run.
+- **execute** — approves named or all pending steps and routes **only those agents** through a skip-router over the canonical order (assignment ships in state — never a per-turn recompile). `canvas_builder` always pulls the compliance audit; the rebuild loop runs only on render turns.
+- **chit** — status answers in the Planner's voice; with nothing pending, an execute turn degrades to a planner chit too.
+
+Sessions persist in SQLite (`chat_sessions` / `chat_messages` in `backend/data/cleo.db` — auto-created on first message). Specialist bots reply **in-character** (`planner.py` voices + `agent_runtime/replies.py`), live-mode replies stream `llm.delta`, and every turn closes with a two-option next move (clarify-before-fabricating when the brief is empty). New SSE events are **additive**: `plan.updated`, `step.updated`, `agent.message`; `run.completed.final` gains a top-level `plan` key. D-10 holds for the router too: a missing/failed LLM degrades to the deterministic keyword router — a turn never hard-fails.
+
+Design: `docs/superpowers/specs/2026-10-26-plan-first-chat-router-design.md` · Plan: `docs/superpowers/plans/2026-10-26-plan-first-chat-router-plan.md`
 
 | # | Agent (file) | Refines | LLM | Deterministic fallback |
 |---|---|---|---|---|
@@ -200,6 +212,7 @@ Cleo/
 - [x] **Direct Product Reference Ingest:** Upload raw product photos; the system ingests them directly as authentic visual reference ingredients without requiring local CV processing or fragile background removal.
 - [x] **Whole Poster Generation via Google Flow:** Watch the local Google Flow pipeline generate complete, photorealistic commercial ad posters with integrated typography, product staging, and badges.
 - [x] **Prompt Refinement, Live:** The chat column streams each agent's refinement (`run.started` → per-step events → `run.completed`) — watch the brief sharpen into audience + copy + layout in real-time.
+- [x] **Plan-First Studio Chat:** The Planner proposes a campaign plan card; approve all steps or name specific ones ("do step 3") and only the assigned bots run, each replying in-character with "worked for" badges. Approve-all is one button; "Request changes" refocuses the composer.
 - [x] **A/B Variant Toggle:** Variant A (minimal feature spec) vs B (urgency offer) with distinct psychology angles.
 - [x] **Multi-Ratio Support:** Generate creatives across 1:1, 9:16, 16:9, A4, 4:3, 3:4, 4:5, 2:3, and 11:17.
 - [x] **Zero-Quota Offline Mode:** Unset the Gemini key and run the whole studio on deterministic fallbacks with curated staging plates.
