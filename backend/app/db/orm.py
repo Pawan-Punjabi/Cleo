@@ -44,3 +44,46 @@ class BrandKit(Base):
     updated_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow
     )
+
+
+class ChatSession(Base):
+    """Plan-first chat session row (spec: plan-first-chat-router §5).
+
+    ``session_id`` is the caller-supplied correlator from POST
+    /api/agent/chat — one planner conversation per product context.
+    ``product_context_json`` snapshots the newest product fields seen so a
+    restart later today (or next week) resumes with the same creative
+    ingredients. ``plan_json`` is the live campaign plan (null until the
+    planner first proposes one). Both JSON columns are stored as text.
+    """
+
+    __tablename__ = "chat_sessions"
+
+    session_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    product_context_json: Mapped[Optional[str]] = mapped_column(Text, default=None)
+    # Keep product identity queryable for debugging without JSON parsing.
+    product_name: Mapped[Optional[str]] = mapped_column(String(160), default=None)
+    plan_json: Mapped[Optional[str]] = mapped_column(Text, default=None)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
+
+
+class ChatMessage(Base):
+    """One chat bubble (spec: plan-first-chat-router §5).
+
+    ``agent_key`` is null for user rows and the planner/bot id for agent
+    rows ("planner", "market_intel", ...). ``run_id`` links a bot reply to
+    the graph run that produced it so artifacts can be re-read.
+    """
+
+    __tablename__ = "chat_messages"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(64), index=True)
+    role: Mapped[str] = mapped_column(String(8))  # "user" | "agent"
+    agent_key: Mapped[Optional[str]] = mapped_column(String(40), default=None)
+    text: Mapped[str] = mapped_column(Text)
+    run_id: Mapped[Optional[str]] = mapped_column(String(24), default=None)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utcnow)
