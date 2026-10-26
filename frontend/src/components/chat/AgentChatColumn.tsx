@@ -264,18 +264,16 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
     };
 
     // EP-18 — reference-poster scoping. When a generated poster is selected,
-    // the follow-up run re-renders ONLY that poster's ratio, seeds the image
-    // prompt from its stored prompt, and every agent sees a reference note so
-    // it edits that prompt instead of proposing a fresh one.
+    // the follow-up run re-renders ONLY that poster's ratio (format scoping).
+    // Planning-router decision (2026-10-27): the prompt is NEVER seeded from
+    // the poster's previous prompt — agents write a BRAND-NEW prompt from the
+    // user's chat request; the note only names the target poster.
     const refPoster = posters?.find((p) => p.id === referencePosterId);
     if (refPoster) {
       body.aspect_ratio = refPoster.ratio;
       body.ratios = [refPoster.ratio];
-      body.image_prompt = refPoster.image_prompt || body.image_prompt;
-      body.message = `${text}\n\n[Reference: editing poster "${refPoster.name}" (ratio ${refPoster.ratio}) — refine this poster's existing prompt; do not generate a fresh brief.]`;
+      body.message = `${text}\n\n[Reference: re-rendering poster "${refPoster.name}" (ratio ${refPoster.ratio}). Write a brand-new poster prompt from the request above — do not reuse any earlier prompt.]`;
     }
-    // Captured for the registry: the run's output posters inherit this prompt.
-    const sentImagePrompt = body.image_prompt || "";
 
     const handle = await openChatStream(body, {
       onEvent: (ev) => {
@@ -328,7 +326,20 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
           };
           patchActiveAssistant((m) => ({ ...m, status: "complete", render }));
           sendingRef.current = false; // FE-01 — run settled (terminal)
-          onRunComplete(ev.final, ev.run_id, sentImagePrompt);
+          // EP-18 — the registry records the FRESH prompt this run generated
+          // (never an earlier iteration's prompt): read it back off the
+          // active variant's spec in the final payload.
+          const anyFinal = ev.final as {
+            active_variant?: string;
+            image_prompt?: string;
+            variant_a_spec?: { image_prompt?: string };
+            variant_b_spec?: { image_prompt?: string };
+          };
+          const spec =
+            String(anyFinal.active_variant || "A").toUpperCase() === "B"
+              ? anyFinal.variant_b_spec
+              : anyFinal.variant_a_spec;
+          onRunComplete(ev.final, ev.run_id, spec?.image_prompt || anyFinal.image_prompt || "");
         }
 
         if (ev.type === "run.error") {

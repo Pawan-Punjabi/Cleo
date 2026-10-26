@@ -185,8 +185,15 @@ export function App() {
         const id = `${runId}::${ratio}`;
         const idx = next.findIndex((p) => p.id === id);
         if (idx >= 0) {
-          if (next[idx].url !== url) {
-            next[idx] = { ...next[idx], url };
+          if (next[idx].url !== url || (imagePrompt && next[idx].image_prompt !== imagePrompt)) {
+            // Re-render (e.g. a follow-up chat turn): refresh the URL AND the
+            // recorded prompt — the entry must reflect the LATEST prompt the
+            // poster was generated from, never iteration 1's.
+            next[idx] = {
+              ...next[idx],
+              url,
+              image_prompt: imagePrompt || next[idx].image_prompt,
+            };
             changed = true;
           }
           continue;
@@ -253,9 +260,9 @@ export function App() {
     imagePrompt?: string
   ) => {
     setAdData(final);
-    // EP-18 — chat-path renders join the poster registry too. The prompt is
-    // the request body's image_prompt captured by AgentChatColumn at send
-    // time ("[Reference: editing poster ...]" note/custom/empty).
+    // EP-18 — chat-path renders join the poster registry. The prompt is the
+    // FRESH one this run generated (read off the active variant's spec by
+    // AgentChatColumn) — previous iterations' prompts are never reused.
     addPostersFromRun(
       String(runId || (final as any).run_id || ''),
       (final as any).rendered_image_urls as Record<string, string> | undefined,

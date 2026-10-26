@@ -30,8 +30,8 @@ atomically with drift entry D9 + the conformance inventory update 6 -> 7.
 """
 
 import asyncio
-
 import logging
+import re
 import uuid
 
 from typing import AsyncIterator
@@ -131,14 +131,20 @@ class AgentChatRequest(BaseModel):
         return normalized
 
 
+_REFERENCE_NOTE_RE = re.compile(r"\[Reference:[^\]]*\]", re.IGNORECASE | re.DOTALL)
+
+
 def _fold_brief(req: AgentChatRequest) -> tuple[str, str]:
     """Chat §3.4: the message is the turn's campaign brief.
 
     Structured params always win over text inference: the message folds into
-    ``offer_objective`` only when the caller supplied none (primaryuse) and
-    is appended to ``product_description`` when non-empty.
+    ``offer_objective`` only when the caller supplied none (primary use) and
+    is appended to ``product_description`` when non-empty. The EP-18 UI note
+    (``[Reference: ...]`` naming a poster being re-rendered) is metadata for
+    the planner, not prompt material — it is stripped from the folded brief
+    fields while ``state["user_message"]`` keeps the full text.
     """
-    message = req.message.strip()
+    message = _REFERENCE_NOTE_RE.sub(" ", req.message.strip()).strip()
     offer_objective = req.offer_objective.strip() or message
     product_description = req.product_description.strip()
     if message and message not in product_description:
@@ -273,8 +279,13 @@ async def agent_chat(req: AgentChatRequest):
     await asyncio.to_thread(append_message, session_id, "user", req.message.strip())
     stored = session_state.get("product_context") or {}
     product_name = req.product_name.strip() or str(stored.get("product_name") or "").strip()
-    # Structured/stored context wins over the message-folded text; the raw
-    # message stays in state["user_message"] for the planner either way.
+    # Identity first (req wins over the stored context), then THIS turn's ask
+    # overlays the brief (chat §3.4: the message IS the turn's refinement):
+    # agents must craft the poster prompt FROM the user's chat request — a
+    # follow-up turn may otherwise reuse iteration 1's context verbatim. The
+    # EP-18 [Reference: ...] note is stripped from these fields (planner
+    # metadata only); the planner keeps the full text in state["user_message"].
+    turn_ask = _REFERENCE_NOTE_RE.sub(" ", req.message.strip()).strip()
     if req.offer_objective.strip():
         offer_objective = req.offer_objective.strip()
     elif str(stored.get("offer_objective") or "").strip():
@@ -283,6 +294,10 @@ async def agent_chat(req: AgentChatRequest):
         product_description = req.product_description.strip()
     elif str(stored.get("product_description") or "").strip():
         product_description = str(stored.get("product_description")).strip()
+    if turn_ask and turn_ask not in product_description:
+        product_description = f"{product_description}\n{turn_ask}".strip()
+    if turn_ask and turn_ask not in offer_objective and not req.offer_objective.strip() and not str(stored.get("offer_objective") or "").strip():
+        offer_objective = turn_ask
 
     initial_state = {
         "run_id": run_id,
@@ -336,7 +351,12 @@ async def agent_chat(req: AgentChatRequest):
         # Prompt Architect & Staging archetype
         "staging_archetype": getattr(req, "staging_archetype", "auto"),
         "use_ai_image": getattr(req, "use_ai_image", True),
-        "image_prompt": getattr(req, "image_prompt", ""),
+        # Chat turns ALWAYS synthesize a brand-new poster prompt from the
+        # brief + the user's message (user decision 2026-10-27): a seeded
+        # image_prompt (e.g. a previous iteration's assembled master prompt)
+        # must never reach art_director's "preserve assembled prompt" pass.
+        # Custom directives remain a sync /api/generate-ad capability.
+        "image_prompt": "",
         "image_model": getattr(req, "image_model", "google/flow") or "google/flow",
         "poster_type": req.poster_type,
         "design_style": req.design_style,

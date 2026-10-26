@@ -182,6 +182,63 @@ def test_standalone_audit_no_rebuild_loop(client, tmp_path):
     assert done == ["step-4"]
 
 
+# --- fresh-prompt per turn (user decision 2026-10-27) -------------------------
+
+
+def test_reference_note_stripped_from_brief_fields():
+    """The EP-18 [Reference: ...] UI note is planner metadata, not prompt
+    material: offer/description folds must drop it while the planner keeps
+    the full message."""
+    from app.api.routes_agent import AgentChatRequest, _fold_brief
+
+    req = AgentChatRequest(
+        session_id="s",
+        message=(
+            'make it warmer\n\n[Reference: re-rendering poster "Square Poster 1:1" '
+            "(ratio 9:16). Write a brand-new poster prompt from the request above.]"
+        ),
+        product_name="p",
+        palette_data={},
+        product_bbox={},
+    )
+    offer, desc = _fold_brief(req)
+    assert "warmer" in offer
+    assert "[Reference:" not in offer and "[Reference:" not in desc
+    assert "re-rendering" not in offer and "re-rendering" not in desc
+
+
+def test_chat_turn_never_reuses_a_seeded_first_iteration_prompt(client, renders_dir, tmp_path):
+    """A stale assembled master prompt sent in the request is IGNORED: the
+    turn's prompt is synthesized fresh from the brief + the user's ask."""
+    plan = _propose(client, tmp_path, "chat_flow_prompt")
+    assert plan["awaits"] == "approval"
+
+    stale = (
+        "PREVIOUS_ITERATION_MARKER unique-teapot • Primary Subject & Composition: "
+        "stale inherited prompt from iteration 1"
+    )
+    turn = _frames(
+        client,
+        _payload(
+            "chat_flow_prompt",
+            "approved, go ahead",
+            tmp_path,
+            image_prompt=stale,
+        ),
+    )
+    assert _names(turn)[-1] == "run.completed"
+
+    final = turn[-1][1]["final"]
+    fresh = str((final.get("variant_a_spec") or {}).get("image_prompt") or "")
+    assert fresh, "the run must synthesize a prompt"
+    # the seed never short-circuits the synthesis
+    assert "PREVIOUS_ITERATION_MARKER" not in fresh
+    assert "stale inherited prompt" not in fresh
+    assert "ultra-high resolution" in fresh  # a complete crafted prompt
+    # the chat ask is the refinement input: the message reaches the new prompt
+    assert "go ahead" in fresh.lower()
+
+
 # --- memory -------------------------------------------------------------------
 
 
