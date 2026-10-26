@@ -335,7 +335,37 @@ function parseFrame(frame: string): ChatStreamEvent | null {
         agent: data.agent ?? null,
         retryable: Boolean(data.retryable),
       };
+    // --- plan-first chat router (additive; spec plan-first-chat-router §7) ---
+    case "plan.updated":
+      return {
+        type: "plan.updated",
+        seq: data.seq,
+        run_id: data.run_id,
+        ts: data.ts,
+        plan: data.plan ?? {},
+        awaits: data.awaits ?? null,
+      };
+    case "step.updated":
+      return {
+        type: "step.updated",
+        seq: data.seq,
+        run_id: data.run_id,
+        ts: data.ts,
+        step_id: data.step_id,
+        agent: data.agent,
+        status: data.status,
+      };
+    case "agent.message":
+      return {
+        type: "agent.message",
+        seq: data.seq,
+        run_id: data.run_id,
+        ts: data.ts,
+        agent: data.agent,
+        display_name: data.display_name ?? data.agent,
+        text: data.text ?? "",
+      };
     default:
-      return null; // §4: the 8 names are the whole vocabulary
+      return null; // §4: unknown names stay ignored (additive events tolerated)
   }
 }

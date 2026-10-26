@@ -4,6 +4,7 @@ import { ContextBar } from "./ContextBar";
 import { StepTimeline, type RunPhase } from "./StepTimeline";
 import { RenderCard } from "./RenderCard";
 import { Composer } from "./Composer";
+import { PlanCard, BotBubble } from "./PlanCard";
 import {
   newSessionId,
   openChatStream,
@@ -11,7 +12,10 @@ import {
   type ChatRequestBody,
 } from "./chatStream";
 import {
+  agentDurationsMs,
+  type AgentMessageEvent,
   type ChatMessage,
+  type PlanUpdatedEvent,
   type PosterEntry,
   type RenderSummary,
 } from "./chatTypes";
@@ -497,9 +501,9 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
         {messages.length === 0 && !notice && (
           <div className="space-y-3">
             <p className="text-[12px] text-[var(--cleo-ink)] leading-relaxed">
-              One message runs the whole pipeline — market intelligence, art
-              direction, layout synthesis and the quality critic — streaming
-              each step here.
+              Chat to plan. The Planner drafts a campaign plan from your
+              brief — approve or adjust it, and only the bots you approve run,
+              each reporting back here in their own voice.
             </p>
             <div className="flex flex-wrap gap-1.5">
               <button
@@ -585,11 +589,50 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
               : msg.status === "error"
                 ? "error"
                 : "streaming";
+
+          // Plan-first chat — derive the plan card + bot bubbles from the
+          // ordered events; the latest plan.updated wins (propose AND amend).
+          const planEvents =
+            (msg.events as PlanUpdatedEvent[] | undefined)?.filter(
+              (e) => e && (e as PlanUpdatedEvent).type === "plan.updated"
+            ) ?? [];
+          const planCard =
+            planEvents.length > 0
+              ? planEvents[planEvents.length - 1]
+              : null;
+          const bubbles =
+            (msg.events as AgentMessageEvent[] | undefined)?.filter(
+              (e) => e && (e as AgentMessageEvent).type === "agent.message"
+            ) ?? [];
+          const durations = agentDurationsMs(msg.events);
+
           return (
             <div
               key={msg.id}
-              className="rounded-[12px] rounded-bl-[4px] border border-[var(--cleo-hairline)] bg-[var(--cleo-surface-soft)] px-3 py-2.5"
+              className="rounded-[12px] rounded-bl-[4px] border border-[var(--cleo-hairline)] bg-[var(--cleo-surface-soft)] px-3 py-2.5 space-y-2"
             >
+              {bubbles.map((b, i) => (
+                <BotBubble
+                  key={`${b.seq}-${i}`}
+                  agent={b.agent}
+                  displayName={b.display_name}
+                  text={b.text}
+                  durationMs={b.agent === "planner" ? undefined : durations[`${b.agent}:1`]}
+                />
+              ))}
+
+              {planCard && (
+                <PlanCard
+                  plan={planCard.plan}
+                  awaits={planCard.awaits}
+                  streaming={msg.status === "streaming"}
+                  onApprove={() => void handleSend("approved, go ahead")}
+                  onRequestChanges={() => {
+                    composerActionsRef.current?.focusTextarea();
+                  }}
+                />
+              )}
+
               {msg.events && msg.events.length > 0 && (
                 <StepTimeline
                   events={msg.events}

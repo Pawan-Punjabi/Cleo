@@ -216,7 +216,105 @@ export type ChatStreamEvent =
   | SelfCorrectionEvent
   | LogLineEvent
   | RunCompletedEvent
-  | RunErrorEvent;
+  | RunErrorEvent
+  // Plan-first chat router (additive; spec plan-first-chat-router §7)
+  | PlanUpdatedEvent
+  | StepUpdatedEvent
+  | AgentMessageEvent;
+
+// ---------------------------------------------------------------------------
+// Plan-first chat router (additive; spec plan-first-chat-router §4/§7/§11)
+// ---------------------------------------------------------------------------
+
+export type PlanStepStatus = "pending" | "approved" | "running" | "done" | "failed";
+
+export interface PlanStep {
+  id: string; // "step-N"
+  agent: string; // graph node key: market_intel | art_director | canvas_builder | compliance_critic
+  instruction: string;
+  status: PlanStepStatus;
+}
+
+/** §4 plan object; unknown extra fields ride along harmlessly. */
+export interface PlanDoc {
+  version?: number;
+  goal?: string;
+  product?: string;
+  audience?: string;
+  offer?: string;
+  copy_direction?: string;
+  design_direction?: string;
+  ratios?: string[];
+  steps?: PlanStep[];
+  awaits?: "approval" | "info" | null;
+  notes?: string[];
+}
+
+export interface PlanUpdatedEvent extends StreamEnvelope {
+  type: "plan.updated";
+  plan: PlanDoc;
+  awaits: string | null;
+}
+
+export interface StepUpdatedEvent extends StreamEnvelope {
+  type: "step.updated";
+  step_id: string;
+  agent: string;
+  status: PlanStepStatus;
+}
+
+export type ChatBotKey = "planner" | AgentName;
+
+export interface AgentMessageEvent extends StreamEnvelope {
+  type: "agent.message";
+  agent: ChatBotKey | string;
+  display_name: string;
+  text: string;
+}
+
+/** Bot brands for chat bubbles and plan rows — pastel studio blocks. */
+export interface ChatBotBrand {
+  key: string;
+  name: string;
+  block: string; // bg CSS var
+  ink_on_block: "ink" | "white"; // navy block uses white text
+}
+
+const _plannerBrand: ChatBotBrand = { key: "planner", name: "Planner", block: "var(--cleo-block-cream)", ink_on_block: "ink" };
+const _intelBrand: ChatBotBrand = { key: "market_intelligence", name: "Market Intelligence", block: "var(--cleo-block-lime)", ink_on_block: "ink" };
+
+export const CHAT_BOTS: Record<string, ChatBotBrand> = {
+  planner: _plannerBrand,
+  market_intelligence: _intelBrand,
+  market_intel: _intelBrand, // plan-step node key == full name brand
+  art_director: { key: "art_director", name: "Art Director", block: "var(--cleo-block-lilac)", ink_on_block: "ink" },
+  canvas_builder: { key: "canvas_builder", name: "Canvas Builder", block: "var(--cleo-block-mint)", ink_on_block: "ink" },
+  compliance_critic: { key: "compliance_critic", name: "Compliance Critic", block: "var(--cleo-block-navy)", ink_on_block: "white" },
+};
+
+export function botBrand(key: string | null | undefined): ChatBotBrand {
+  if (!key) return _plannerBrand;
+  return CHAT_BOTS[key] || { key, name: key, block: "var(--cleo-surface-soft)", ink_on_block: "ink" };
+}
+
+/**
+ * "Worked for Ns" badges (amendment §11.3): wall time between each agent's
+ * started / completed frames, keyed `${agent}:${iteration}`.
+ */
+export function agentDurationsMs(events: ChatStreamEvent[] | undefined): Record<string, number> {
+  const started = new Map<string, number>();
+  const out: Record<string, number> = {};
+  for (const ev of events || []) {
+    if (ev.type === "agent.started") started.set(`${ev.agent}:${ev.iteration}`, Date.parse(ev.ts));
+    else if (ev.type === "agent.completed") {
+      const key = `${ev.agent}:${ev.iteration}`;
+      const start = started.get(key);
+      const end = Date.parse(ev.ts);
+      if (start && end && end > start) out[key] = end - start;
+    }
+  }
+  return out;
+}
 
 // ---------------------------------------------------------------------------
 // §7.1 step timeline row (derived from the event stream)
