@@ -189,3 +189,38 @@ All offline (no key under pytest — existing mode):
    nothing; critic loop absent when canvas_builder not assigned.
 5. **Compatibility gate** — full existing suite green untouched, including
    contract conformance and the streaming contract tests.
+
+---
+
+## 11. Amendment v1.1 — conversational planner (2026-10-26, post-approval)
+
+Adopted from a user-provided reference multi-agent chat (an orchestrator
+"Chief" that co-plans, visibly delegates "Sent to \<Bot\>", reports
+"Worked for 22s", and closes every turn by proposing the next move).
+CLEO's planner adopts the same conversation patterns:
+
+1. **Clarify before fabricating.** A `plan_propose` turn with no usable
+   product context (no `product_name` *and* no `product_description`)
+   does not invent a plan: the planner asks for the missing essentials
+   and sets `awaits: "info"` (no plan card yet, or a provisional draft
+   clearly marked). Any partial context proposes immediately from the
+   template — gaps are filled, the loop never stalls.
+2. **Choice prompts.** Planner and specialist replies end with one
+   concrete next-action question offering two options drawn from session
+   state — e.g. after a failed audit: *"Have Canvas rebuild with the
+   fix, or revise the design direction first?"* Deterministic templates
+   in fallback mode; LLM-polished when live.
+3. **Visible delegation, no new events.** Assignment chips
+   ("Sent to Art Director") render from the additive `step.updated`
+   events (`approved → running`); the "Worked for Ns" progress badge
+   derives client-side from `agent.started`/`agent.completed`
+   timestamps.
+4. **Multi-bubble replies.** A turn may emit several `agent.message`
+   frames from the same bot (ack / detail / question) — each renders as
+   its own bubble.
+
+**§9 corrected:** `POST /api/agent/chat` **auto-creates the session row
+on first message** (the studio generates `chat_*` session ids
+client-side, so a hard session 404 would make turn 1 impossible). The
+`session_not_found` 404 is removed from this route; misrouted sessions
+simply start fresh.
