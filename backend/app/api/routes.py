@@ -1,5 +1,6 @@
 import datetime
 import json
+import logging
 import os
 import sys
 import shutil
@@ -7,6 +8,8 @@ import time
 import uuid
 from fastapi import APIRouter, File, UploadFile, Form, HTTPException
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
 
 def remove_background_and_segment(raw_path):
     """Visual reference ingest without background removal.
@@ -116,6 +119,11 @@ class AdGenerationRequest(BaseModel):
     copy_layout: str = ""
     mood_tags: list[str] = []
     aspect_ratio: str = ""
+    # Creative variation packs (2026-10-27): the panel's free-text art
+    # direction voice; variation_seed defaults to the run id so no client
+    # plumbing is needed. Absent seed → legacy unvaried template.
+    art_direction_text: str = ""
+    variation_seed: str = ""
 
 
 def _load_brand_kit_or_404(brand_id: str) -> dict | None:
@@ -307,13 +315,26 @@ async def generate_ad(req: AdGenerationRequest):
         "copy_layout": req.copy_layout,
         "mood_tags": req.mood_tags,
         "aspect_ratio": req.aspect_ratio,
+        # Creative variation packs: seed defaults to the run id (deterministic
+        # per run, new look per run); the panel's art-direction rides verbatim.
+        "variation_seed": req.variation_seed or run_id,
+        "art_direction_text": req.art_direction_text or "",
         "ratios": [req.aspect_ratio] if req.aspect_ratio else [],
     }
     
     from starlette.concurrency import run_in_threadpool
-    final_state = await run_in_threadpool(graph.invoke, initial_state)
+    try:
+        final_state = await run_in_threadpool(graph.invoke, initial_state)
+    except Exception as exc:
+        import traceback
+        err_text = traceback.format_exc()
+        logger.error("Exception in generate_ad graph.invoke:\n%s", err_text)
+        with open(os.path.join(BASE_DIR, "static", "last_error.log"), "w", encoding="utf-8") as f:
+            f.write(err_text)
+        raise
 
     run_id = final_state.get("run_id", run_id)
+
     rendered_image_urls = final_state.get("rendered_image_urls", {})
     _write_run_manifest(run_id, final_state)
 

@@ -3,6 +3,7 @@ import re
 
 from app.agents.state import AdEngineState, NEUTRAL_OVERRIDES
 from app.agents.badge_engine import apply_badge_engine
+from app.agents.style_packs import deal_hands
 from app.cv_tools.typography_engine import canonical_family_key
 from app.llm.gemini import complete_json, is_live, stream_completion
 
@@ -255,7 +256,11 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
     features = angles["feature_breakdown"]
     urgency = angles["direct_urgency"]
 
-    # Default gradients and colors (no algorithmic palette required)
+    # palette_data may arrive from the client or the brand-kit deterministic
+    # override (apply_brand_palette in routes). No CV color extraction happens
+    # anymore; an absent palette falls back to the studio defaults.
+    palette = state.get("palette_data") or {}
+
     DEFAULT_BG_GRADIENT = ["#0f172a", "#1e293b"]
     DEFAULT_ACCENT_COLOR = "#38bdf8"
     DEFAULT_TEXT_COLOR = "#ffffff"
@@ -266,9 +271,11 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
         "subtext": features["subtext"],
         "discount_tag": features["discount_tag"],
         "cta_text": features["cta_text"],
-        "bg_gradient": DEFAULT_BG_GRADIENT,
-        "text_color": DEFAULT_TEXT_COLOR,
-        "accent_color": DEFAULT_ACCENT_COLOR,
+        "bg_gradient": list(
+            palette.get("background_gradient", DEFAULT_BG_GRADIENT)
+        ),
+        "text_color": palette.get("recommended_text_color", DEFAULT_TEXT_COLOR),
+        "accent_color": palette.get("accent_hex", DEFAULT_ACCENT_COLOR),
         "visual_hierarchy": "F-Pattern Layout with center gaze flow",
         "layout_overrides": dict(NEUTRAL_OVERRIDES),
     }
@@ -279,7 +286,7 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
         "subtext": urgency["subtext"],
         "discount_tag": urgency["discount_tag"],
         "cta_text": urgency["cta_text"],
-        "bg_gradient": [DEFAULT_BG_GRADIENT[1], "#311b92"],
+        "bg_gradient": [palette.get("dominant_hex", "#1e1b4b"), "#311b92"],
         "text_color": "#ffffff",
         "accent_color": "#fbbf24",  # Vibrant gold/amber for urgency
         "visual_hierarchy": "Z-Pattern Focal Jump with center gaze flow",
@@ -288,7 +295,19 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
 
     state["variant_a_spec"] = variant_a_spec
     state["variant_b_spec"] = variant_b_spec
-    # Default colors; brand kit overrides handled separately below
+    # REQ-9.1 (ARCH §8.1): with a brand kit present, Variant B also honors the
+    # brand — its colors come from the overridden palette, replacing the
+    # hardcoded defaults. apply_brand_palette already rewrote palette_data.
+    if state.get("brand_kit"):
+        variant_b_spec["bg_gradient"] = list(
+            palette.get("background_gradient", DEFAULT_BG_GRADIENT)
+        )
+        variant_b_spec["accent_color"] = palette.get(
+            "accent_hex", variant_b_spec["accent_color"]
+        )
+        variant_b_spec["text_color"] = palette.get(
+            "recommended_text_color", variant_b_spec["text_color"]
+        )
     state["variants"] = dict(angles)
     if not state.get("active_variant"):
         state["active_variant"] = "A"
@@ -384,6 +403,15 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
     is_google_flow = any(m in image_model for m in ["google/flow", "google-flow", "flow.google"])
     is_full_poster = is_google_flow or bool(has_ref_image and state.get("full_poster", True))
 
+    # Creative variation packs (2026-10-27): an explicit per-run seed deals
+    # fresh look-combos into every control left unset (two variants → hands
+    # #0/#1). Only a seed activates it — direct node calls without one keep
+    # the exact legacy template. art_direction_text is the panel's free-text
+    # creative voice and is honored verbatim (live or offline).
+    variation_seed = str(state.get("variation_seed") or "").strip()
+    art_direction_text = str(state.get("art_direction_text") or "").strip()
+    hands = deal_hands(variation_seed, 2) if variation_seed else None
+
     prompt_a = _craft_commercial_image_prompt(
         prod_name,
         state.get("product_description", ""),
@@ -406,6 +434,8 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
         mood_tags=mood_tags,
         aspect_ratio=aspect_ratio,
         chat_history=state.get("chat_history"),
+        variation=hands[0] if hands else None,
+        art_direction_text=art_direction_text,
     )
     prompt_b = _craft_commercial_image_prompt(
         prod_name,
@@ -429,9 +459,22 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
         mood_tags=mood_tags,
         aspect_ratio=aspect_ratio,
         chat_history=state.get("chat_history"),
+        variation=hands[1] if hands else None,
+        art_direction_text=art_direction_text,
     )
     variant_a_spec["image_prompt"] = prompt_a
     variant_b_spec["image_prompt"] = prompt_b
+    # Additive spec keys: record the intent + dealt direction so the chat,
+    # canvas and registry surfaces can show which look each poster rode on.
+    variant_a_spec["art_direction"] = art_direction_text
+    variant_b_spec["art_direction"] = art_direction_text
+    if hands:
+        variant_a_spec["creative_direction"] = str(
+            (hands[0].get("style_pack") or {}).get("label") or ""
+        )
+        variant_b_spec["creative_direction"] = str(
+            (hands[1].get("style_pack") or {}).get("label") or ""
+        )
 
     active_var = state.get("active_variant", "A")
     state["image_prompt"] = prompt_a if active_var == "A" else prompt_b
@@ -454,6 +497,8 @@ def compile_prompt_from_sidebar_inputs(
     archetype: str = "auto",
     custom_directives: str = "",
     has_image_reference: bool = False,
+    variation: dict | None = None,
+    art_direction_text: str = "",
 ) -> str:
     """Compiles all UI fields and user inputs into the Generalized Master Prompt Template.
 
@@ -529,8 +574,11 @@ def compile_prompt_from_sidebar_inputs(
 
     # 5. Prompt Directives (User fine-tune inputs + studio precision)
     directives_clean = (custom_directives or "").strip().rstrip("., ")
+    vary_lighting = (variation or {}).get("lighting") or {}
     if directives_clean:
         prompt_directives = f"{directives_clean}, razor-sharp focus, and atmospheric depth"
+    elif vary_lighting.get("phrase"):
+        prompt_directives = f"{vary_lighting['phrase']}, razor-sharp focus, and atmospheric depth"
     else:
         prompt_directives = "pristine commercial studio lighting, razor-sharp focus, and atmospheric depth"
 
@@ -543,10 +591,13 @@ def compile_prompt_from_sidebar_inputs(
         "organic_nature": "Organic Nature",
         "retro_vintage": "Retro Vintage",
     }
+    vary_style = (variation or {}).get("style_pack") or {}
     if style_clean in style_map:
         style = style_map[style_clean]
     elif style_clean:
         style = style_clean.replace("_", " ").title()
+    elif vary_style.get("phrase"):
+        style = str(vary_style["phrase"]).strip()
     else:
         style = "Modern Commercial"
 
@@ -566,8 +617,12 @@ def compile_prompt_from_sidebar_inputs(
             color_palette = f"{color_palette} and custom brand accent {hex_clean}"
         else:
             color_palette = f"custom brand palette featuring {hex_clean} accent illumination"
+    vary_color = (variation or {}).get("color") or {}
     if not color_palette:
-        color_palette = "harmonious commercial palette with complementary tonal balance"
+        if vary_color.get("phrase"):
+            color_palette = str(vary_color["phrase"]).strip()
+        else:
+            color_palette = "harmonious commercial palette with complementary tonal balance"
 
     # 8. Mood & Vibe
     tags_list: list[str] = []
@@ -576,8 +631,11 @@ def compile_prompt_from_sidebar_inputs(
     elif isinstance(mood_tags, str) and mood_tags.strip():
         tags_list = [t.strip() for t in mood_tags.split(",") if t.strip()]
 
+    vary_moods = (variation or {}).get("moods") or []
     if tags_list:
         mood_and_vibe = ", ".join(t.capitalize() for t in tags_list)
+    elif vary_moods:
+        mood_and_vibe = ", ".join(str(m) for m in vary_moods)
     else:
         mood_and_vibe = "Sophisticated, Premium, and Confident"
 
@@ -590,10 +648,13 @@ def compile_prompt_from_sidebar_inputs(
         "centered_hero": "perimeter surrounding the centered hero",
         "open_minimal": "wide open canvas perimeter",
     }
+    vary_comp = (variation or {}).get("composition") or {}
     if layout_clean in layout_map:
         typography_layout = layout_map[layout_clean]
     elif layout_clean:
         typography_layout = layout_clean.replace("_", " ")
+    elif vary_comp.get("phrase"):
+        typography_layout = str(vary_comp["phrase"]).strip()
     else:
         typography_layout = "top header zone"
 
@@ -607,10 +668,22 @@ def compile_prompt_from_sidebar_inputs(
     if not aspect_clean:
         aspect_clean = "1:1"
 
+    # Art-direction brief (free-text panel intent — highest-priority voice).
+    # MUST sit after the assembled-prompt short-circuit (#0): a user-authored
+    # master prompt is preserved verbatim, never re-litigated.
+    direction_clean = (art_direction_text or "").strip().rstrip(".")
+    art_direction_clause = (
+        f"• Art Direction (Studio Brief):\n"
+        f"  Follow this creative direction first: {direction_clean}.\n\n"
+        if direction_clean
+        else ""
+    )
+
     # Assemble structured Master Prompt Template with Typography front-loaded
     return (
         f"A commercial advertising poster for {name_clean} featuring bold graphic design typography reading \"{offer_clean}\".\n\n"
-        f"• Headline & Typography (Rendered on Poster):\n"
+        f"{art_direction_clause}"
+        f"\u2022 Headline & Typography (Rendered on Poster):\n"
         f"  Prominently features large, bold, beautifully-typeset display typography with the headline text \"{offer_clean}\" "
         f"and product name \"{name_clean}\" integrated into the {typography_layout} of the poster composition, "
         f"designed with high contrast and professional graphic poster typography.\n\n"
@@ -649,6 +722,8 @@ def _craft_commercial_image_prompt(
     aspect_ratio: str = "",
     chat_history: list[dict[str, str]] | None = None,
     palette: dict | None = None,
+    variation: dict | None = None,
+    art_direction_text: str = "",
     **kwargs,
 ) -> str:
     """Delegates to compile_prompt_from_sidebar_inputs using the active sidebar parameters."""
@@ -671,6 +746,8 @@ def _craft_commercial_image_prompt(
         archetype=archetype,
         custom_directives=custom_directives,
         has_image_reference=has_image_reference,
+        variation=variation,
+        art_direction_text=art_direction_text,
     )
 
     # If chat history is provided, we can use LLM to rewrite the prompt based on conversation.
