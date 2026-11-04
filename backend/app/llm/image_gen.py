@@ -1,19 +1,15 @@
 """EP-ImageGen: Commercial Ad Image Generation Engine.
 
 Converts Art-Director-engineered commercial prompts into photorealistic,
-high-resolution advertising posters using Google Flow with reference image ingredients,
-with automatic fallback to curated commercial staging plates and online generators.
+high-resolution advertising posters exclusively using Google Flow with reference image ingredients.
+All alternative image generation pipelines and fallback generators have been removed.
 """
 
 from __future__ import annotations
 
-import io
 import logging
 import os
 import sys
-import urllib.parse
-import urllib.request
-from pathlib import Path
 from typing import Optional, Tuple
 from PIL import Image
 
@@ -34,9 +30,6 @@ RATIO_DIMENSIONS = {
 
 DEFAULT_RATIO = "1:1"
 DEFAULT_MODEL = "google/flow"
-
-STATIC_DIR = Path(__file__).resolve().parents[2] / "static"
-SCENE_PLATES_DIR = Path(__file__).resolve().parents[3] / "templates" / "_scene-plates"
 
 
 class AdPostersResult(dict):
@@ -64,78 +57,6 @@ def _fit_to_ratio(img: Image.Image, target_w: int, target_h: int) -> Image.Image
     return img.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
 
-def get_archetype_staging_plate(
-    archetype: Optional[str] = None,
-    prompt: Optional[str] = None,
-) -> Optional[Image.Image]:
-    """Resolves curated commercial staging plates from static assets."""
-    arch = (archetype or "").lower().strip()
-    p_lower = (prompt or "").lower()
-
-    plate_map = {
-        "pedestal_studio": STATIC_DIR / "phase1_pedestal_studio_1-1.png",
-        "dynamic_splash": STATIC_DIR / "phase1_dynamic_splash_1-1.png",
-        "sandwich_editorial": STATIC_DIR / "phase1_sandwich_editorial_1-1.png",
-        "standard": STATIC_DIR / "phase1_standard_1-1.png",
-    }
-
-    chosen_path: Optional[Path] = None
-
-    if arch in plate_map and plate_map[arch].exists():
-        chosen_path = plate_map[arch]
-    elif any(k in p_lower for k in ["splash", "water", "beverage", "ice", "liquid"]):
-        chosen_path = plate_map["dynamic_splash"]
-    elif any(k in p_lower for k in ["pedestal", "marble", "podium", "luxury", "gold", "perfume", "cosmetic"]):
-        chosen_path = plate_map["pedestal_studio"]
-    elif any(k in p_lower for k in ["floating", "editorial", "shoe", "sneaker", "tech", "headphone"]):
-        chosen_path = plate_map["sandwich_editorial"]
-    elif plate_map["standard"].exists():
-        chosen_path = plate_map["standard"]
-
-    if chosen_path and chosen_path.exists():
-        try:
-            return Image.open(chosen_path).convert("RGBA")
-        except Exception as e:
-            logger.warning("Failed to open staging plate %s: %s", chosen_path, e)
-
-    # Check templates/_scene-plates fallback
-    scene_fallback = SCENE_PLATES_DIR / "studio-straight-on.png"
-    if scene_fallback.exists():
-        try:
-            return Image.open(scene_fallback).convert("RGBA")
-        except Exception:
-            pass
-
-    return None
-
-
-def fetch_pollinations_image(
-    prompt: str,
-    width: int = 1024,
-    height: int = 1024,
-    seed: Optional[int] = None,
-    timeout: int = 15,
-) -> Optional[Image.Image]:
-    """Generates an image via Pollinations AI with graceful error handling."""
-    if not prompt or not prompt.strip():
-        return None
-    try:
-        params = urllib.parse.urlencode({
-            "width": width,
-            "height": height,
-            "nologo": "true",
-            "seed": seed or 42,
-        })
-        url = f"https://image.pollinations.ai/prompt/{urllib.parse.quote(prompt)}?{params}"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = resp.read()
-            return Image.open(io.BytesIO(data)).convert("RGBA")
-    except Exception as e:
-        logger.debug("Pollinations image request skipped: %s", e)
-        return None
-
-
 def fetch_raw_ai_image(
     prompt: str,
     model: Optional[str] = None,
@@ -147,13 +68,12 @@ def fetch_raw_ai_image(
     staging_archetype: Optional[str] = None,
     aspect_ratio: Optional[str] = None,
 ) -> Tuple[Optional[Image.Image], str, bool]:
-    """Generates or resolves a master commercial ad poster image.
+    """Generates a master commercial ad poster image exclusively via Google Flow.
 
     Args:
         aspect_ratio: The user's picked output ratio (e.g. "9:16"). Forwarded
             to the Google Flow automation so Flow selects the SAME ratio tab
-            before generating — without it Flow keeps whatever ratio its
-            settings row last had.
+            before generating.
 
     Returns:
         (image, provider_name, is_full_ai_poster)
@@ -166,7 +86,7 @@ def fetch_raw_ai_image(
         logger.warning("Empty prompt passed to fetch_raw_ai_image.")
         return None, "none", False
 
-    # Tier 1: Google Flow Automation (only attempted if session is authenticated)
+    # Strictly Google Flow Automation - No other image generation pipeline or fallback
     try:
         from app.llm.google_flow import is_flow_profile_initialized, generate_image_google_flow
         if is_flow_profile_initialized():
@@ -180,22 +100,11 @@ def fetch_raw_ai_image(
             if flow_img is not None:
                 is_full = bool(reference_image_path and os.path.isfile(reference_image_path))
                 return flow_img, "google_flow", is_full
-            logger.info("Google Flow returned no image; engaging automatic commercial fallback pipeline.")
+            logger.warning("Google Flow generation returned no image.")
         else:
-            logger.info("Google Flow not authenticated; activating commercial staging plate engine.")
+            logger.warning("Google Flow is not authenticated; cannot generate image.")
     except Exception as flow_err:
-        logger.warning("Google Flow execution note: %s", flow_err)
-
-    # Tier 2: Curated Commercial Staging Plates
-    staging_plate = get_archetype_staging_plate(archetype=staging_archetype, prompt=prompt)
-    if staging_plate is not None:
-        logger.info("Commercial staging plate resolved for archetype=%s", staging_archetype or "auto")
-        return staging_plate, "staging_plate", False
-
-    # Tier 3: Online AI Generation (Pollinations)
-    online_img = fetch_pollinations_image(prompt, width=width, height=height, seed=seed)
-    if online_img is not None:
-        return online_img, "pollinations", False
+        logger.error("Google Flow execution failed: %s", flow_err)
 
     return None, "none", False
 
@@ -208,13 +117,7 @@ def generate_commercial_ad_ratios(
     reference_image_path: Optional[str] = None,
     staging_archetype: Optional[str] = None,
 ) -> AdPostersResult:
-    """Generates the master ad image and fits it to all requested ratios.
-
-    The FIRST requested ratio drives the Google Flow run — Flow itself is
-    told to generate in that ratio (its settings tab is clicked). In this
-    app a Generate click always carries exactly one user-picked ratio, so
-    the master image already matches it exactly.
-    """
+    """Generates the master ad image exclusively via Google Flow and fits it to all requested ratios."""
     raw_img, provider, is_full_poster = fetch_raw_ai_image(
         prompt,
         model=model or DEFAULT_MODEL,
@@ -243,7 +146,7 @@ def generate_image_from_prompt(
     reference_image_path: Optional[str] = None,
     staging_archetype: Optional[str] = None,
 ) -> Optional[Image.Image]:
-    """Generates a single ratio commercial ad image."""
+    """Generates a single ratio commercial ad image exclusively via Google Flow."""
     tw, th = RATIO_DIMENSIONS.get(aspect_ratio, RATIO_DIMENSIONS[DEFAULT_RATIO])
     raw, _, _ = fetch_raw_ai_image(
         prompt,

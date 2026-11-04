@@ -110,11 +110,6 @@ class AdEngineState(TypedDict):
     copy_layout: Optional[str]
     mood_tags: Optional[list[str]]
     aspect_ratio: Optional[str]
-    # Creative variation packs (2026-10-27): variation_seed activates the
-    # per-run deal-hands deck for every control left unset; art_direction_text
-    # is the panel's free-text creative voice. Both absent → legacy template.
-    variation_seed: Optional[str]
-    art_direction_text: Optional[str]
 
     # Plan-first chat router (spec plan-first-chat-router §3/§4). Additive;
     # the sync /api/generate-ad pipeline never reads or writes these — chat

@@ -75,12 +75,17 @@ def run_market_intelligence_agent(state: AdEngineState) -> AdEngineState:
     if tone_of_voice:
         intel["tone_of_voice"] = tone_of_voice
 
+    # palette_data may carry client values or the brand-kit deterministic
+    # override (apply_brand_palette in routes). No CV extraction happens
+    # anymore; absent palette falls back to the studio defaults.
+    palette = state.get("palette_data") or {}
+
     # Default color palette (no algorithmic K-Means extraction)
     intel["brand_palette"] = {
-        "primary": "#1e293b",
-        "accent": "#38bdf8",
-        "complementary": "#f43f5e",
-        "gradient": ["#0f172a", "#1e293b"]
+        "primary": palette.get("dominant_hex", "#1e293b"),
+        "accent": palette.get("accent_hex", "#38bdf8"),
+        "complementary": palette.get("complementary_hex", "#f43f5e"),
+        "gradient": palette.get("background_gradient", ["#0f172a", "#1e293b"]),
     }
 
     state["market_intelligence"] = intel

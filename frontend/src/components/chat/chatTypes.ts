@@ -270,7 +270,9 @@ export interface AgentMessageEvent extends StreamEnvelope {
   agent: ChatBotKey | string;
   display_name: string;
   text: string;
+  recipient?: string;
 }
+
 
 /** Bot brands for chat bubbles and plan rows — pastel studio blocks. */
 export interface ChatBotBrand {

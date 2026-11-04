@@ -364,7 +364,9 @@ function parseFrame(frame: string): ChatStreamEvent | null {
         agent: data.agent,
         display_name: data.display_name ?? data.agent,
         text: data.text ?? "",
+        recipient: data.recipient,
       };
+
     default:
       return null; // §4: unknown names stay ignored (additive events tolerated)
   }

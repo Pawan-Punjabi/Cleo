@@ -110,9 +110,6 @@ class AgentChatRequest(BaseModel):
     copy_layout: str = ""
     mood_tags: list[str] = []
     aspect_ratio: str = ""
-    # Creative variation packs (2026-10-27): the panel's free-text art
-    # direction voice; the chat deal seed derives from the run id (no field).
-    art_direction_text: str = ""
 
     @field_validator("design_archetype")
     @classmethod
@@ -227,9 +224,15 @@ def _persist_turn(
             session_id, "agent", str(reply.get("text") or ""),
             agent_key=reply.get("agent"), run_id=run_id,
         )
+    for item in final_state.get("agent_dialogue") or []:
+        append_message(
+            session_id, "agent", str(item.get("text") or ""),
+            agent_key=item.get("agent"), run_id=run_id,
+        )
     plan = final_state.get("plan")
     if plan is not None:
         save_plan(session_id, plan)
+
 
 
 @router.post("/agent/chat")
@@ -368,10 +371,6 @@ async def agent_chat(req: AgentChatRequest):
         "copy_layout": req.copy_layout,
         "mood_tags": req.mood_tags,
         "aspect_ratio": req.aspect_ratio,
-        # Creative variation packs: the panel's free-text art direction rides
-        # verbatim; the deal seed is THIS turn's run id (fresh look per turn).
-        "art_direction_text": req.art_direction_text or "",
-        "variation_seed": run_id,
         # Plan-first chat (spec §3/§4): the routing inputs ride in state.
         "plan": session_state.get("plan"),
         "assigned_agents": [],

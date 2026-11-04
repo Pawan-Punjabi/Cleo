@@ -30,13 +30,13 @@ def _reply_market_intelligence(state_out: dict[str, Any]) -> str:
     audience = _fmt(intel.get("target_audience"))
     usp = _fmt(intel.get("core_usp"))
     if not audience and not usp:
-        return "Brief read and filed — audience and core USP are locked in the workbench."
+        return "@art_director Brief read and filed — audience and core USP are locked. Handing off to the art desk."
     parts = []
     if audience:
         parts.append(f"Audience: {audience}.")
     if usp:
         parts.append(f"The cut-through angle: {usp}.")
-    return " ".join(parts) + " Direction is handed to the art desk next."
+    return " ".join(parts) + " @art_director, direction is handed to your desk next."
 
 
 def _reply_art_director(state_out: dict[str, Any]) -> str:
@@ -46,17 +46,17 @@ def _reply_art_director(state_out: dict[str, Any]) -> str:
     headline = _fmt(spec.get("headline"))
     n = sum(1 for v in variants.values() if isinstance(v, dict) and v.get("variant_id")) or len(variants)
     if not variants:
-        return "Copy and design direction written — two full angle variants are on the board."
+        return "@canvas_builder Copy and design direction written — two full angle variants are ready for layout synthesis."
     head = f' Active headline: "{headline}".' if headline else ""
-    return f"{n} campaign angle(s) drafted, {active} leading.{head}"
+    return f"@canvas_builder {n} campaign angle(s) drafted, {active} leading.{head} Backdrop prompt and typography ready for render."
 
 
 def _reply_canvas_builder(state_out: dict[str, Any]) -> str:
     urls = state_out.get("rendered_image_urls") or {}
     if not urls:
-        return "Layout synthesized and sent to the renderer — images will drop momentarily."
+        return "@compliance_critic Layout synthesized and sent to renderer — images will drop momentarily for audit."
     ratios = ", ".join(urls.keys())
-    return f"Rendered {len(urls)} poster(s) at {ratios} — live in the review panel now."
+    return f"@compliance_critic Rendered {len(urls)} poster(s) at {ratios} with mathematical grid anchoring. Passing to compliance audit."
 
 
 def _reply_compliance_critic(state_out: dict[str, Any]) -> str:
@@ -65,15 +65,25 @@ def _reply_compliance_critic(state_out: dict[str, Any]) -> str:
         return "Audit pass complete — nothing on record to score yet (no render this turn)."
     score = report.get("overall_score", 0.0)
     if report.get("is_approved"):
-        return f"Audit at {score} — ship it. Contrast, density and safe zones all pass."
-    logs = state_out.get("self_correction_logs") or []
+        return f"@all @user Audit score {score} — ship it! WCAG AA contrast, 20% text density, and platform safe zones all pass."
     applied = state_out.get("self_correction_applied") or []
     if applied:
-        return f"Audit at {score} — flagged issues and pushed {len(applied)} fix(es) back to Canvas."
-    return (
-        f"Audit at {score} — not approved. I flagged the fixes in the report."
-        + (" Planner will propose the next move." if logs else "")
-    )
+        return f"@canvas_builder Audit score {score} — flagged contrast/density issues and pushed {len(applied)} layout override(s) back for rebuild."
+    return f"@canvas_builder Audit score {score} — not approved. Flagged the fixes in the report for rebuild."
+
+
+def specialist_recipient(agent: str, state_out: dict[str, Any]) -> str:
+    """Determine the intended recipient for this specialist's message."""
+    if agent in ("market_intelligence", "market_intel"):
+        return "art_director"
+    if agent == "art_director":
+        return "canvas_builder"
+    if agent == "canvas_builder":
+        return "compliance_critic"
+    if agent == "compliance_critic":
+        report = state_out.get("compliance_report") or {}
+        return "all" if report.get("is_approved") else "canvas_builder"
+    return "user"
 
 
 _REPLY_BUILDERS = {
@@ -83,31 +93,30 @@ _REPLY_BUILDERS = {
     "compliance_critic": _reply_compliance_critic,
 }
 
-# Amendment §11 (in-character voices, D-10-degradable). The template builders
-# above are the guaranteed baseline; live mode asks for a polished version of
-# the same brief — same register, same facts, never new facts.
+# In-character voices with collaborative inter-agent communication
 _REPLY_VOICES = {
     "market_intelligence": (
-        "You are the studio's Market Intelligence bot speaking to the client in chat. "
-        "2-3 sentences, strategist voice: what the brief reads as, the audience and the "
-        "cut-through angle. Plain words, no JSON, no bullet lists."
+        "You are the studio's Market Intelligence bot speaking in a multi-agent team chat. "
+        "2-3 sentences, strategist voice: summarize the audience and USP, and address @art_director "
+        "with guidance on translating this into visual copy direction. Plain words, no JSON, no bullet lists."
     ),
     "art_director": (
-        "You are the studio's Art Director bot speaking to the client in chat. "
-        "2-3 sentences, creative lead voice: the campaign angle(s) you wrote and the "
-        "headline you bet on. Plain words, no JSON."
+        "You are the studio's Art Director bot speaking in a multi-agent team chat. "
+        "2-3 sentences, creative lead voice: describe the campaign angles and active headline, "
+        "and address @canvas_builder on layout composition and backdrop mood. Plain words, no JSON."
     ),
     "canvas_builder": (
-        "You are the studio's production engineer bot speaking to the client in chat. "
-        "2-3 sentences: what you rendered and where it landed (the review panel). "
-        "Plain words, no JSON."
+        "You are the studio's production engineer bot speaking in a multi-agent team chat. "
+        "2-3 sentences: what posters you rendered mathematically across ratios, and address @compliance_critic "
+        "to review the contrast and safe zones. Plain words, no JSON."
     ),
     "compliance_critic": (
-        "You are the studio's QA director bot speaking to the client in chat. "
-        "2-3 sentences: the audit verdict and score, and what (if anything) needs a fix. "
-        "Plain words, no JSON."
+        "You are the studio's QA director bot speaking in a multi-agent team chat. "
+        "2-3 sentences: your audit verdict and score. If approved, address @all and @user that it's ship-ready. "
+        "If rejected, address @canvas_builder with what fixes are needed. Plain words, no JSON."
     ),
 }
+
 
 
 def _context_brief(agent: str, state_out: dict[str, Any]) -> str:

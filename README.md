@@ -213,7 +213,6 @@ Cleo/
 - [x] **Whole Poster Generation via Google Flow:** Watch the local Google Flow pipeline generate complete, photorealistic commercial ad posters with integrated typography, product staging, and badges.
 - [x] **Prompt Refinement, Live:** The chat column streams each agent's refinement (`run.started` → per-step events → `run.completed`) — watch the brief sharpen into audience + copy + layout in real-time.
 - [x] **Plan-First Studio Chat:** The Planner proposes a campaign plan card; approve all steps or name specific ones ("do step 3") and only the assigned bots run, each replying in-character with "worked for" badges. Approve-all is one button; "Request changes" refocuses the composer.
-- [x] **Creative Variation Packs (anti-samey):** unset sidebar controls stop defaulting to one hardcoded look — a seeded deck (14 style packs, 14 color treatments, 10 lighting, 10 compositions) deals a distinct combination to every variant per run, deterministic and fully offline; a free-text **Art Direction** box outranks the chips, and pinned picks stay locked (`agents/style_packs.py`).
 - [x] **A/B Variant Toggle:** Variant A (minimal feature spec) vs B (urgency offer) with distinct psychology angles.
 - [x] **Multi-Ratio Support:** Generate creatives across 1:1, 9:16, 16:9, A4, 4:3, 3:4, 4:5, 2:3, and 11:17.
 - [x] **Zero-Quota Offline Mode:** Unset the Gemini key and run the whole studio on deterministic fallbacks with curated staging plates.

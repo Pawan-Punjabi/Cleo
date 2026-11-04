@@ -442,13 +442,25 @@ def run_planner_node(state: dict) -> dict:
 
     decision = classify_intent(message, plan)
     intent = decision["intent"]
+    from app.agents.group_chat import extract_mentions, generate_multi_agent_dialogue
+
+    mentions = extract_mentions(message)
 
     updates: dict[str, Any] = {
         "planner_intent": intent,
         "planner_messages": [],
+        "agent_dialogue": [],
         "assigned_agents": [],
         "user_message": message,
     }
+
+    # Mentions trigger direct multi-agent dialogue (Grok-style collaborative chat)
+    if mentions and intent not in ("execute", "amend"):
+        updates["planner_intent"] = "chit"
+        dialogue = generate_multi_agent_dialogue(message, state)
+        if dialogue:
+            updates["agent_dialogue"] = dialogue
+            return updates
 
     if intent == "execute":
         step_ids = decision.get("step_ids") or []
@@ -485,6 +497,8 @@ def run_planner_node(state: dict) -> dict:
     if intent == "chit":
         updates["planner_messages"] = [planner_reply("chit", plan, extra=message)]
         return updates
+
+
 
     # plan_propose (the default)
     if not (context.get("product_name") or "").strip() and not (

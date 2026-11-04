@@ -10,6 +10,8 @@ export interface ComposerActions {
 interface ComposerProps {
   streaming: boolean;
   offline: boolean;
+  posterReferred?: boolean;
+  placeholder?: string;
   onSend: (text: string) => void;
   onAttachFiles: (files: File[]) => void;
   onImportUrl: (url: string) => void;
@@ -24,9 +26,19 @@ interface ComposerProps {
  * Shift+Enter newline. Disabled while streaming; Stop aborts the stream (§7.4).
  * `attention` highlights the photo/URL icons when the column needs a product.
  */
+const MENTION_CHIPS = [
+  { label: "@all", tag: "@all", desc: "Team Roundtable" },
+  { label: "@market_intel", tag: "@market_intel", desc: "Market Strategist" },
+  { label: "@art_director", tag: "@art_director", desc: "Art Lead" },
+  { label: "@canvas_builder", tag: "@canvas_builder", desc: "Layout Engineer" },
+  { label: "@compliance_critic", tag: "@compliance_critic", desc: "QA Critic" },
+];
+
 export const Composer: React.FC<ComposerProps> = ({
   streaming,
   offline,
+  posterReferred = true,
+  placeholder,
   onSend,
   onAttachFiles,
   onImportUrl,
@@ -52,11 +64,22 @@ export const Composer: React.FC<ComposerProps> = ({
     };
   }, [actionsRef]);
 
-  const disabled = streaming || offline;
+  const disabled = streaming || offline || !posterReferred;
   // When the column is waiting on a product, draw the eye to the ingest icons.
   const attentionCls = attention
     ? "ring-2 ring-[var(--studio-warning)] bg-[var(--studio-warning)]/10"
     : "";
+
+  const insertMention = (tag: string) => {
+    if (disabled) return;
+    setText((prev) => {
+      const trimmed = prev.trim();
+      if (!trimmed) return `${tag} `;
+      if (trimmed.includes(tag)) return prev;
+      return `${tag} ${prev}`;
+    });
+    textareaRef.current?.focus();
+  };
 
   const submit = () => {
     const trimmed = text.trim();
@@ -64,6 +87,7 @@ export const Composer: React.FC<ComposerProps> = ({
     onSend(trimmed);
     setText("");
   };
+
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -120,7 +144,25 @@ export const Composer: React.FC<ComposerProps> = ({
         </form>
       )}
 
+      {/* Quick Agent Mention Chips */}
+      <div className="flex items-center gap-1 overflow-x-auto pb-0.5 no-scrollbar">
+        <span className="text-[9px] text-black/40 font-medium shrink-0 mr-0.5">Ask:</span>
+        {MENTION_CHIPS.map((chip) => (
+          <button
+            key={chip.tag}
+            type="button"
+            disabled={disabled}
+            onClick={() => insertMention(chip.tag)}
+            title={chip.desc}
+            className="px-1.5 py-0.5 rounded-[50px] bg-white border border-[var(--cleo-hairline)] text-[9.5px] font-medium text-black/70 hover:text-[var(--cleo-ink)] hover:border-[var(--cleo-primary)] transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+          >
+            {chip.label}
+          </button>
+        ))}
+      </div>
+
       <div className="flex items-end gap-1.5">
+
         <input
           ref={fileInputRef}
           type="file"
@@ -164,9 +206,11 @@ export const Composer: React.FC<ComposerProps> = ({
           disabled={disabled}
           rows={2}
           placeholder={
-            streaming
-              ? "Pipeline running…"
-              : "Describe your campaign brief…"
+            !posterReferred
+              ? "Chat unavailable — refer a poster to begin..."
+              : streaming
+                ? "Pipeline running…"
+                : placeholder || "Describe your changes or brief…"
           }
           className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[8px] studio-input resize-none disabled:opacity-50"
           aria-label="Chat message"
@@ -197,7 +241,9 @@ export const Composer: React.FC<ComposerProps> = ({
       </div>
 
       <p className="text-[9px] text-black/40 text-center">
-        Uses sidebar assets · product, palette & brand kit
+        {!posterReferred
+          ? "Select or pin a poster reference above to enable chat"
+          : "Refining active poster reference · Enter sends, Shift+Enter for newline"}
       </p>
     </div>
   );

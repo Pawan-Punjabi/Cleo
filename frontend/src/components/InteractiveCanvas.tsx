@@ -42,6 +42,8 @@ interface InteractiveCanvasProps {
   adGenerating?: boolean;
   /** Rename a poster's artboard label (updates the shared registry). */
   onRenameBoard?: (id: string, name: string) => void;
+  referencePosterId?: string | null;
+  onSelectPoster?: (id: string) => void;
 }
 
 /** An artboard pinned at its canvas position with frozen display geometry. */
@@ -148,7 +150,9 @@ export const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
   onCanvasImagesChange,
   onGenerateAd,
   adGenerating,
-  onRenameBoard
+  onRenameBoard,
+  referencePosterId,
+  onSelectPoster,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -837,6 +841,28 @@ export const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
                     <span className="ml-1 px-1.5 py-0.5 rounded-[50px] bg-[var(--cleo-primary)] text-[var(--cleo-on-primary)] font-mono text-[8px] flex items-center gap-1 shadow-sm shrink-0">
                       <Sparkles className="w-2 h-2 text-[#fbbf24]" /> AI
                     </span>
+                  )}
+                  {onSelectPoster && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectPoster(board.id);
+                      }}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      className={`ml-1.5 px-2 py-0.5 rounded-[50px] font-mono text-[8px] font-medium transition-all cursor-pointer shrink-0 ${
+                        board.id === referencePosterId
+                          ? "bg-[var(--cleo-primary)] text-[var(--cleo-on-primary)] ring-1 ring-[var(--cleo-primary)] shadow-xs"
+                          : "bg-white/90 border border-[var(--cleo-hairline)] text-black/60 hover:text-[var(--cleo-ink)] hover:border-[var(--cleo-primary)]"
+                      }`}
+                      title={
+                        board.id === referencePosterId
+                          ? "Active poster reference in chat — click to toggle"
+                          : "Refer this poster in chat"
+                      }
+                    >
+                      {board.id === referencePosterId ? "● Active in Chat" : "Refer in Chat"}
+                    </button>
                   )}
                 </div>
                 <div className="opacity-0 group-hover:opacity-100 flex items-center space-x-1 text-[10px] text-[var(--cleo-ink)] shrink-0 ml-2">

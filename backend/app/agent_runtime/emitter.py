@@ -227,9 +227,19 @@ class RunEmitter:
             {"step_id": step_id, "agent": agent, "status": status},
         )
 
-    def agent_message(self, agent: str, display_name: str, text: str) -> None:
+    def agent_message(
+        self, agent: str, display_name: str, text: str, recipient: Optional[str] = None
+    ) -> None:
         """One bot-branded chat bubble (planner or specialist, in-character)."""
+        payload: dict[str, Any] = {
+            "agent": agent,
+            "display_name": display_name,
+            "text": text,
+        }
+        if recipient:
+            payload["recipient"] = recipient
         self._enqueue(
             "agent.message",
-            {"agent": agent, "display_name": display_name, "text": text},
+            payload,
         )
+

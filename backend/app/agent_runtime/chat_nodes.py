@@ -24,7 +24,7 @@ from typing import Any, Callable
 
 from app.agent_runtime.emitter import RunEmitter, current_emitter
 from app.agent_runtime.nodes import NODE_TO_AGENT, instrumented_node_overrides
-from app.agent_runtime.replies import compose_specialist_reply
+from app.agent_runtime.replies import compose_specialist_reply, specialist_recipient
 from app.agents.planner import DISPLAY_NAMES, run_planner_node
 
 logger = logging.getLogger(__name__)
@@ -64,8 +64,17 @@ def make_planner_override(emitter: RunEmitter) -> Callable[[dict], Any]:
                 if step.get("id") in approved:
                     emitter.step_updated(step.get("id"), step.get("agent"), "approved")
 
+        for msg in result.get("agent_dialogue") or []:
+            ag = msg.get("agent", "planner")
+            emitter.agent_message(
+                ag,
+                msg.get("display_name") or DISPLAY_NAMES.get(ag, ag.replace("_", " ").title()),
+                msg.get("text", ""),
+                recipient=msg.get("recipient"),
+            )
+
         for text in result.get("planner_messages") or []:
-            emitter.agent_message("planner", DISPLAY_NAMES["planner"], text)
+            emitter.agent_message("planner", DISPLAY_NAMES["planner"], text, recipient="user")
 
         return result
 
@@ -109,11 +118,13 @@ def _specialist_override(node_id: str, instrumented: Callable[[dict], Any], emit
             reply = await asyncio.to_thread(compose_specialist_reply, agent, merged)
         finally:
             current_emitter.set(None)
-        emitter.agent_message(agent, display, reply)
-        merged["bot_reply"] = {"agent": agent, "text": reply}
+        recipient = specialist_recipient(agent, merged)
+        emitter.agent_message(agent, display, reply, recipient=recipient)
+        merged["bot_reply"] = {"agent": agent, "text": reply, "recipient": recipient}
         return merged
 
     return wrapped
+
 
 
 def chat_node_overrides(emitter: RunEmitter) -> dict[str, Callable[[dict], Any]]:

@@ -29,9 +29,6 @@ export function App() {
   const [customHex, setCustomHex] = useState<string>('');
   const [copyLayout, setCopyLayout] = useState<string>('');
   const [moodTags, setMoodTags] = useState<string[]>([]);
-  // Creative variation packs (2026-10-27): the panel's FREE-TEXT art direction
-  // — beats the chips; backend deals the unset slots per run.
-  const [artDirection, setArtDirection] = useState<string>('');
 
   // EP-14: the chat column is the right-hand panel — open by default, toggled
   // from StudioHeader.
@@ -131,7 +128,6 @@ export function App() {
           custom_hex: direct.custom_hex || customHex,
           copy_layout: direct.copy_layout || copyLayout,
           mood_tags: direct.mood_tags || moodTags,
-          art_direction_text: artDirection,
           aspect_ratio: direct.aspect_ratio || activeAspect,
         })
       });
@@ -218,6 +214,7 @@ export function App() {
       if (next) {
         const poster = posters.find((p) => p.id === next);
         if (poster) setActiveAspect(poster.ratio);
+        setChatOpen(true);
       }
       return next;
     });
@@ -237,6 +234,7 @@ export function App() {
   const handlePinToStrip = (id: string) => {
     setStripIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
     if (referencePosterId !== id) setReferencePosterId(id);
+    setChatOpen(true);
   };
 
   const handleUnpinFromStrip = (id: string) => {
@@ -380,8 +378,6 @@ export function App() {
             onCopyLayoutChange={setCopyLayout}
             moodTags={moodTags}
             onMoodTagsChange={setMoodTags}
-            artDirection={artDirection}
-            onArtDirectionChange={setArtDirection}
             onGenerateAd={handleGenerateAd}
             adGenerating={adGenerating}
           />
@@ -395,6 +391,8 @@ export function App() {
             onGenerateAd={() => handleGenerateAd(activeVariant)}
             adGenerating={adGenerating}
             onRenameBoard={handleRenamePoster}
+            referencePosterId={referencePosterId}
+            onSelectPoster={handlePinToStrip}
           />
 
           {/* EP-14 §3.1 — Agent Chat Column, docked as the right-hand panel */}

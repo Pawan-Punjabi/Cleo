@@ -100,7 +100,29 @@ def test_google_flow_prompt_cleaning():
     assert "\n\n" in cleaned_prompt
     print("ALL GOOGLE FLOW CLEANING ASSERTIONS PASSED!")
 
+def test_minimalist_dynamic_prompt():
+    prompt = compile_prompt_from_sidebar_inputs(
+        prod_name="Diet Coke",
+        prod_desc="Crisp, refreshing sugar-free soda in a sleek aluminum can",
+        offer_obj="Pure Refreshment",
+        design_style="modern_minimalist",
+        aspect_ratio="1:1",
+        archetype="auto",
+        custom_directives="ice-frosted surface with condensation droplets",
+        has_image_reference=True,
+    )
+    print("=== MINIMALIST DYNAMIC PROMPT ===")
+    print(prompt)
+    print("================================")
+    assert "Modern Minimalist" in prompt
+    assert "ice-frosted surface with condensation droplets" in prompt
+    assert "clean monochrome and neutral tones with subtle natural accents" in prompt
+    assert "luxury 3D geometric plinths" not in prompt, "Minimalist should NOT force heavy plinths"
+    assert "deep obsidian black with luminous warm gold" not in prompt, "Minimalist should NOT force dark gold"
+    print("ALL MINIMALIST DYNAMIC PROMPT ASSERTIONS PASSED!")
+
 if __name__ == "__main__":
     test_master_prompt_template()
     test_craft_commercial_image_prompt()
+    test_minimalist_dynamic_prompt()
     test_google_flow_prompt_cleaning()

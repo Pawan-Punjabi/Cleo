@@ -416,3 +416,56 @@ def test_unresolvable_scene_family_is_accepted_then_degrades():
     )
     assert req.scene == {"family": "Moon", "framing": "straight-on"}
     assert resolve_scene(req.scene, "calm") is None
+
+
+def test_multi_agent_targeted_mention(client, tmp_path):
+    """EP-19: Targeting @compliance_critic triggers the Critic directly."""
+    from PIL import Image
+
+    product = tmp_path / "clean.png"
+    Image.new("RGB", (32, 32), (160, 40, 40)).save(product, format="PNG")
+
+    base = dict(
+        CHAT_PAYLOAD_BASE,
+        session_id="chat_mention_critic",
+        clean_image_paths=[str(product)],
+        ratios=["1:1"],
+    )
+    turn = _stream_frames(client, dict(base, message="@compliance_critic what are the WCAG rules for text?"))
+    agent_msgs = [f[1] for f in turn if f[0] == "agent.message"]
+    assert len(agent_msgs) >= 1
+    critic_msg = next((m for m in agent_msgs if m["agent"] == "compliance_critic"), None)
+    assert critic_msg is not None
+    assert "contrast" in critic_msg["text"].lower() or "wcag" in critic_msg["text"].lower()
+    assert critic_msg.get("recipient") == "user"
+
+
+def test_multi_agent_roundtable_discussion(client, tmp_path):
+    """EP-19: @all triggers a full collaborative roundtable discussion across agents."""
+    from PIL import Image
+
+    product = tmp_path / "clean.png"
+    Image.new("RGB", (32, 32), (160, 40, 40)).save(product, format="PNG")
+
+    base = dict(
+        CHAT_PAYLOAD_BASE,
+        session_id="chat_roundtable",
+        clean_image_paths=[str(product)],
+        ratios=["1:1"],
+    )
+    turn = _stream_frames(client, dict(base, message="@all what creative direction should we take for this drop?"))
+    agent_msgs = [f[1] for f in turn if f[0] == "agent.message"]
+    # All 4 specialists + planner participate
+    agents_spoken = {m["agent"] for m in agent_msgs}
+    assert "market_intel" in agents_spoken
+    assert "art_director" in agents_spoken
+    assert "canvas_builder" in agents_spoken
+    assert "compliance_critic" in agents_spoken
+    assert "planner" in agents_spoken
+
+    # Verify recipient chaining (inter-agent mentions)
+    recipients = [m.get("recipient") for m in agent_msgs if m.get("recipient")]
+    assert "art_director" in recipients
+    assert "canvas_builder" in recipients
+    assert "compliance_critic" in recipients
+

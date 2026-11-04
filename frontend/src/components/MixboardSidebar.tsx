@@ -55,8 +55,6 @@ interface MixboardSidebarProps {
   onCopyLayoutChange?: (val: string) => void;
   moodTags?: string[];
   onMoodTagsChange?: (tags: string[]) => void;
-  artDirection?: string;
-  onArtDirectionChange?: (val: string) => void;
 }
 
 // One consistent type system for the whole panel.
@@ -139,8 +137,6 @@ export const MixboardSidebar: React.FC<MixboardSidebarProps> = ({
   onCopyLayoutChange,
   moodTags = [],
   onMoodTagsChange,
-  artDirection = '',
-  onArtDirectionChange,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [activeTab, setActiveTab] = useState<'assets' | 'layers'>('assets');
@@ -161,7 +157,6 @@ export const MixboardSidebar: React.FC<MixboardSidebarProps> = ({
   const [localCustomHex, setLocalCustomHex] = useState(customHex || '');
   const [localCopyLayout, setLocalCopyLayout] = useState(copyLayout || '');
   const [localMoodTags, setLocalMoodTags] = useState<string[]>(moodTags || []);
-  const [localArtDirection, setLocalArtDirection] = useState(artDirection || '');
 
   const currentPosterType = posterType !== undefined ? posterType : localPosterType;
   const currentDesignStyle = designStyle !== undefined ? designStyle : localDesignStyle;
@@ -169,7 +164,6 @@ export const MixboardSidebar: React.FC<MixboardSidebarProps> = ({
   const currentCustomHex = customHex !== undefined ? customHex : localCustomHex;
   const currentCopyLayout = copyLayout !== undefined ? copyLayout : localCopyLayout;
   const currentMoodTags = moodTags !== undefined ? moodTags : localMoodTags;
-  const currentArtDirection = artDirection !== undefined ? artDirection : localArtDirection;
 
   const setPosterTypeVal = (val: string) => {
     onPosterTypeChange?.(val);
@@ -199,10 +193,6 @@ export const MixboardSidebar: React.FC<MixboardSidebarProps> = ({
       : [...currentMoodTags, tag];
     onMoodTagsChange?.(next);
     setLocalMoodTags(next);
-  };
-  const setArtDirectionVal = (val: string) => {
-    onArtDirectionChange?.(val);
-    setLocalArtDirection(val);
   };
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
@@ -599,32 +589,6 @@ export const MixboardSidebar: React.FC<MixboardSidebarProps> = ({
                 open={openSection === 'design'}
                 onToggle={() => setOpenSection((s) => (s === 'design' ? null : 'design'))}
               >
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className={labelClass + '!mb-0'}>Art Direction</label>
-                    {currentArtDirection && (
-                      <button
-                        type="button"
-                        onClick={() => setArtDirectionVal('')}
-                        className="p-0.5 text-black/40 hover:text-black/70 cursor-pointer shrink-0"
-                        title="Clear art direction"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                  <textarea
-                    rows={2}
-                    value={currentArtDirection}
-                    onChange={(e) => setArtDirectionVal(e.target.value)}
-                    placeholder="e.g. 70s film photography, warm grain, casual humor — any era, mood or lighting"
-                    className={`${inputClass} resize-none leading-relaxed`}
-                  />
-                  <p className="text-[9px] text-black/40 mt-1 leading-snug">
-                    Your free-text creative voice — outranks the chips. Controls you leave unset each draw a fresh look per run.
-                  </p>
-                </div>
-
                 <div>
                   <label className={labelClass}>Design Style</label>
                   <div className="flex flex-wrap gap-1">

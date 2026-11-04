@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, MessageSquare, RotateCcw } from "lucide-react";
+import { ChevronLeft, ChevronRight, ImagePlus, MessageSquare, RotateCcw } from "lucide-react";
 import { ContextBar } from "./ContextBar";
 import { StepTimeline, type RunPhase } from "./StepTimeline";
 import { RenderCard } from "./RenderCard";
@@ -135,6 +135,8 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
   const runMetaRef = useRef<RunMeta | null>(null);
 
   const streaming = messages.some((m) => m.status === "streaming");
+  const refPoster = posters?.find((p) => p.id === referencePosterId);
+  const hasPosterRef = Boolean(referencePosterId && refPoster);
 
   // Auto-scroll the transcript as events arrive.
   useEffect(() => {
@@ -205,11 +207,16 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
   const handleSend = async (text: string) => {
     if (streaming || sendingRef.current) return;
 
+    if (!hasPosterRef) {
+      setNotice("Chat is only available after referring a poster. Please select or pin a poster reference above.");
+      return;
+    }
+
     // §3.6 "No product" — turn is not sent; inline system bubble instead.
     // The notice (rendered below) carries Attach-photos / Paste-URL buttons
     // that call straight into the composer actions, so this is a visible,
     // actionable affordance — never a silent no-op.
-    if (!hasUsableImage(ingestData)) {
+    if (!hasUsableImage(ingestData) && !refPoster) {
       setNotice(
         ingestData
           ? "That import didn’t return a usable product image — try another photo or URL."
@@ -268,7 +275,6 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
     // Planning-router decision (2026-10-27): the prompt is NEVER seeded from
     // the poster's previous prompt — agents write a BRAND-NEW prompt from the
     // user's chat request; the note only names the target poster.
-    const refPoster = posters?.find((p) => p.id === referencePosterId);
     if (refPoster) {
       body.aspect_ratio = refPoster.ratio;
       body.ratios = [refPoster.ratio];
@@ -306,26 +312,40 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
         if (ev.type === "run.completed") {
           const urls =
             (ev.final.rendered_image_urls as Record<string, string>) || {};
-          // FE-02 — read A2 from the ref, not the stale closure's `runMeta`.
+          const hasRenders = Object.keys(urls).length > 0;
           const currentRatios = runMetaRef.current?.ratios;
           const ratios =
             currentRatios && currentRatios.length > 0
               ? currentRatios
               : Object.keys(urls);
-          const render: RenderSummary = {
-            run_id: ev.run_id,
-            ratios,
-            active_ratio:
-              activeAspect && urls[activeAspect] ? activeAspect : ratios[0],
-            rendered_image_urls: urls,
-            overall_quality_score: Number(
-              ev.final.overall_quality_score ?? ev.overall_score
-            ),
-            is_approved: ev.is_approved,
-            iteration_count: ev.iteration_count,
-          };
-          patchActiveAssistant((m) => ({ ...m, status: "complete", render }));
+
+          // Only attach a render card if posters were actually rendered from an approved generation run
+          const render: RenderSummary | undefined = hasRenders
+            ? {
+                run_id: ev.run_id,
+                ratios,
+                active_ratio:
+                  activeAspect && urls[activeAspect] ? activeAspect : ratios[0],
+                rendered_image_urls: urls,
+                overall_quality_score: Number(
+                  ev.final.overall_quality_score ?? ev.overall_score
+                ),
+                is_approved: ev.is_approved,
+                iteration_count: ev.iteration_count,
+              }
+            : undefined;
+
+          patchActiveAssistant((m) => {
+            const next = { ...m, status: "complete" as const };
+            if (render) {
+              next.render = render;
+            } else {
+              delete next.render;
+            }
+            return next;
+          });
           sendingRef.current = false; // FE-01 — run settled (terminal)
+
           // EP-18 — the registry records the FRESH prompt this run generated
           // (never an earlier iteration's prompt): read it back off the
           // active variant's spec in the final payload.
@@ -509,37 +529,112 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
         className="flex-1 overflow-y-auto px-3 py-3 space-y-3"
         aria-live="polite"
       >
-        {messages.length === 0 && !notice && (
+        {/* If no poster is referred, chat is unavailable */}
+        {!hasPosterRef ? (
           <div className="space-y-3">
-            <p className="text-[12px] text-[var(--cleo-ink)] leading-relaxed">
-              Chat to plan. The Planner drafts a campaign plan from your
-              brief — approve or adjust it, and only the bots you approve run,
-              each reporting back here in their own voice.
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => composerActionsRef.current?.openUrlInput()}
-                className="px-2.5 py-1.5 rounded-[50px] border border-[var(--cleo-hairline)] text-[10px] text-black/60 hover:text-[var(--cleo-ink)] hover:border-[var(--cleo-primary)] transition-colors cursor-pointer"
-              >
-                Paste a product URL
-              </button>
-              <button
-                type="button"
-                onClick={() => composerActionsRef.current?.openFilePicker()}
-                className="px-2.5 py-1.5 rounded-[50px] border border-[var(--cleo-hairline)] text-[10px] text-black/60 hover:text-[var(--cleo-ink)] hover:border-[var(--cleo-primary)] transition-colors cursor-pointer"
-              >
-                Upload a product photo
-              </button>
-              <button
-                type="button"
-                onClick={() => composerActionsRef.current?.focusTextarea()}
-                className="px-2.5 py-1.5 rounded-[50px] border border-[var(--cleo-hairline)] text-[10px] text-black/60 hover:text-[var(--cleo-ink)] hover:border-[var(--cleo-primary)] transition-colors cursor-pointer"
-              >
-                Describe your product
-              </button>
+            <div className="rounded-[12px] border border-[var(--cleo-hairline)] bg-[var(--cleo-surface-soft)] p-4 text-center space-y-3 shadow-xs">
+              <div className="w-10 h-10 mx-auto rounded-full bg-[var(--cleo-hairline-soft)] border border-[var(--cleo-hairline)] flex items-center justify-center text-[var(--cleo-ink)]">
+                <ImagePlus className="w-5 h-5 text-black/60" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-[12px] font-semibold text-[var(--cleo-ink)]">
+                  Poster Reference Required
+                </h4>
+                <p className="text-[11px] text-black/60 leading-relaxed">
+                  Chat is only available after referring a poster. Select or pin a poster reference above to collaborate with the multi-agent team.
+                </p>
+              </div>
+
+              {posters && posters.length > 0 ? (
+                <div className="pt-2 text-left border-t border-[var(--cleo-hairline)]">
+                  <span className="text-[9px] font-mono uppercase tracking-[0.5px] text-black/45 block mb-2 font-medium">
+                    Select a poster to refer:
+                  </span>
+                  <div className="flex flex-col gap-1.5 max-h-[190px] overflow-y-auto pr-0.5">
+                    {posters.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          if (onPinToStrip) {
+                            onPinToStrip(p.id);
+                          } else {
+                            onSelectPoster?.(p.id);
+                          }
+                        }}
+                        className="flex items-center gap-2 p-1.5 rounded-[8px] border border-[var(--cleo-hairline)] bg-white hover:border-[var(--cleo-primary)] hover:bg-[var(--cleo-canvas)] transition-all cursor-pointer text-left group"
+                      >
+                        <img
+                          src={p.url}
+                          alt={p.name}
+                          className="w-8 h-8 rounded-[4px] object-cover shrink-0 border border-black/5"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[11px] font-medium text-[var(--cleo-ink)] truncate group-hover:text-[var(--cleo-primary)]">
+                            {p.name}
+                          </p>
+                          <span className="text-[9px] font-mono text-black/45">{p.ratio}</span>
+                        </div>
+                        <span className="text-[10px] font-medium text-[var(--cleo-primary)] opacity-0 group-hover:opacity-100 transition-opacity shrink-0 mr-1">
+                          Refer &rarr;
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[10px] text-black/50 italic bg-[var(--cleo-hairline-soft)]/50 rounded-[6px] py-1.5 px-2">
+                  No posters generated yet. Generate an ad poster on the canvas first.
+                </p>
+              )}
             </div>
           </div>
+        ) : (
+          /* When a poster is referred and no messages yet, show active reference card */
+          messages.length === 0 && !notice && (
+            <div className="rounded-[12px] border border-[var(--cleo-primary)]/25 bg-[var(--cleo-block-lilac)]/20 p-3 space-y-2.5">
+              <div className="flex items-center gap-2.5">
+                {refPoster?.url && (
+                  <img
+                    src={refPoster.url}
+                    alt={refPoster.name}
+                    className="w-10 h-10 rounded-[6px] object-cover border border-[var(--cleo-primary)]/20 shrink-0"
+                  />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[9px] font-mono uppercase tracking-[0.6px] px-1.5 py-0.5 rounded-[4px] bg-[var(--cleo-primary)] text-[var(--cleo-on-primary)] font-medium">
+                      Active Reference
+                    </span>
+                    <span className="text-[9px] font-mono text-black/55">{refPoster?.ratio}</span>
+                  </div>
+                  <h4 className="text-[12px] font-semibold text-[var(--cleo-ink)] truncate mt-0.5">
+                    {refPoster?.name || "Referred Poster"}
+                  </h4>
+                </div>
+              </div>
+              <p className="text-[11px] text-[var(--cleo-ink)]/80 leading-relaxed">
+                Chat is ready for this poster. Tell the agents what adjustments to make—refine copy, tweak typography, alter colors, or test layout variations.
+              </p>
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {[
+                  "Make headline punchier",
+                  "Increase visual contrast",
+                  "Refine copy tone",
+                  "Re-imagine background",
+                ].map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    onClick={() => void handleSend(suggestion)}
+                    className="px-2.5 py-1 rounded-[50px] border border-[var(--cleo-hairline)] bg-white/80 hover:bg-white text-[10px] text-black/70 hover:text-[var(--cleo-ink)] hover:border-[var(--cleo-primary)] transition-all cursor-pointer shadow-xs"
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )
         )}
 
         {notice && (
@@ -548,22 +643,24 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
             className="rounded-[10px] border border-[var(--cleo-block-coral)] bg-[var(--cleo-block-coral)]/30 p-2.5 space-y-2"
           >
             <p className="text-[11px] text-[var(--cleo-ink)]">{notice}</p>
-            <div className="flex gap-1.5">
-              <button
-                type="button"
-                onClick={() => composerActionsRef.current?.openFilePicker()}
-                className="px-2 py-1 rounded-[50px] bg-[var(--cleo-primary)] text-[var(--cleo-on-primary)] text-[10px] font-medium hover:bg-[#1a1a1a] transition-colors cursor-pointer"
-              >
-                Attach photos
-              </button>
-              <button
-                type="button"
-                onClick={() => composerActionsRef.current?.openUrlInput()}
-                className="px-2 py-1 rounded-[50px] border border-[var(--cleo-hairline)] text-[10px] text-black/60 hover:text-[var(--cleo-ink)] transition-colors cursor-pointer"
-              >
-                Paste URL
-              </button>
-            </div>
+            {!hasUsableImage(ingestData) && (
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => composerActionsRef.current?.openFilePicker()}
+                  className="px-2 py-1 rounded-[50px] bg-[var(--cleo-primary)] text-[var(--cleo-on-primary)] text-[10px] font-medium hover:bg-[#1a1a1a] transition-colors cursor-pointer"
+                >
+                  Attach photos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => composerActionsRef.current?.openUrlInput()}
+                  className="px-2 py-1 rounded-[50px] border border-[var(--cleo-hairline)] text-[10px] text-black/60 hover:text-[var(--cleo-ink)] transition-colors cursor-pointer"
+                >
+                  Paste URL
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -628,9 +725,11 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
                   agent={b.agent}
                   displayName={b.display_name}
                   text={b.text}
+                  recipient={b.recipient}
                   durationMs={b.agent === "planner" ? undefined : durations[`${b.agent}:1`]}
                 />
               ))}
+
 
               {planCard && (
                 <PlanCard
@@ -644,24 +743,20 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
                 />
               )}
 
-              {msg.events && msg.events.length > 0 && (
+              {msg.events && msg.events.length > 0 && msg.render && (
                 <StepTimeline
                   events={msg.events}
                   phase={msgPhase}
                   llmMode={runMeta?.llm_mode ?? null}
-                  runSummary={
-                    msg.render
-                      ? {
-                          is_approved: msg.render.is_approved,
-                          overall_score: msg.render.overall_quality_score,
-                          iteration_count: msg.render.iteration_count,
-                        }
-                      : null
-                  }
+                  runSummary={{
+                    is_approved: msg.render.is_approved,
+                    overall_score: msg.render.overall_quality_score,
+                    iteration_count: msg.render.iteration_count,
+                  }}
                 />
               )}
 
-              {msg.render && (
+              {msg.render && Object.keys(msg.render.rendered_image_urls || {}).length > 0 && (
                 <RenderCard
                   render={msg.render}
                   activeAspect={activeAspect}
@@ -669,6 +764,7 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
                   onOpenRatio={(ratio) => onSelectAspect(ratio)}
                 />
               )}
+
 
               {msg.error && (
                 <div className="mt-2 space-y-1.5">
@@ -696,6 +792,12 @@ export const AgentChatColumn: React.FC<AgentChatColumnProps> = ({
       <Composer
         streaming={streaming}
         offline={!apiOnline}
+        posterReferred={hasPosterRef}
+        placeholder={
+          hasPosterRef && refPoster
+            ? `Refining "${refPoster.name}" (${refPoster.ratio}) — describe changes...`
+            : undefined
+        }
         onSend={handleSend}
         onAttachFiles={handleAttachFiles}
         onImportUrl={handleImportUrl}

@@ -125,6 +125,42 @@ interface BotBubbleProps {
   displayName: string;
   text: string;
   durationMs?: number;
+  recipient?: string;
+}
+
+function formatRecipient(rec: string): string {
+  const map: Record<string, string> = {
+    user: "you",
+    all: "everyone",
+    market_intel: "MarketIntel",
+    market_intelligence: "MarketIntel",
+    art_director: "ArtDirector",
+    canvas_builder: "CanvasBuilder",
+    compliance_critic: "Critic",
+    planner: "Planner",
+  };
+  return map[rec] || rec;
+}
+
+function renderMentionedText(text: string, white: boolean): React.ReactNode {
+  const parts = text.split(/(@[a-zA-Z0-9_]+)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("@")) {
+      return (
+        <span
+          key={idx}
+          className={`inline-block px-1 py-0.5 mx-0.5 rounded font-semibold text-[10px] tracking-normal ${
+            white
+              ? "bg-white/25 text-white"
+              : "bg-black/10 text-[var(--cleo-ink)]"
+          }`}
+        >
+          {part}
+        </span>
+      );
+    }
+    return part;
+  });
 }
 
 export const BotBubble: React.FC<BotBubbleProps> = ({
@@ -132,6 +168,7 @@ export const BotBubble: React.FC<BotBubbleProps> = ({
   displayName,
   text,
   durationMs,
+  recipient,
 }) => {
   const bot = botBrand(agent);
   const white = bot.ink_on_block === "white";
@@ -140,21 +177,41 @@ export const BotBubble: React.FC<BotBubbleProps> = ({
       className="rounded-[12px] rounded-bl-[4px] px-3 py-2 space-y-0.5"
       style={{ backgroundColor: bot.block }}
     >
+      <div className="flex items-center justify-between gap-1.5">
+        <p
+          className={`flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-wide ${
+            white ? "text-white/70" : "text-black/45"
+          }`}
+        >
+          <span>{displayName || bot.name}</span>
+          {recipient && (
+            <span
+              className={`inline-flex items-center gap-0.5 font-medium normal-case tracking-normal px-1.5 py-0.2 rounded-full text-[8.5px] ${
+                white ? "bg-white/20 text-white" : "bg-black/10 text-black/60"
+              }`}
+            >
+              ➔ @{formatRecipient(recipient)}
+            </span>
+          )}
+          {durationMs !== undefined && (
+            <span
+              className={`font-normal normal-case tracking-normal ${
+                white ? "text-white/50" : "text-black/35"
+              }`}
+            >
+              · worked for {(durationMs / 1000).toFixed(durationMs < 9500 ? 1 : 0)}s
+            </span>
+          )}
+        </p>
+      </div>
       <p
-        className={`flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-wide ${white ? "text-white/70" : "text-black/45"}`}
+        className={`text-[11px] leading-relaxed whitespace-pre-wrap ${
+          white ? "text-white" : "text-[var(--cleo-ink)]"
+        }`}
       >
-        {displayName || bot.name}
-        {durationMs !== undefined && (
-          <span className={`font-normal normal-case tracking-normal ${white ? "text-white/50" : "text-black/35"}`}>
-            · worked for {(durationMs / 1000).toFixed(durationMs < 9500 ? 1 : 0)}s
-          </span>
-        )}
-      </p>
-      <p
-        className={`text-[11px] leading-relaxed whitespace-pre-wrap ${white ? "text-white" : "text-[var(--cleo-ink)]"}`}
-      >
-        {text}
+        {renderMentionedText(text, white)}
       </p>
     </div>
   );
 };
+

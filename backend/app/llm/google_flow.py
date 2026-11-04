@@ -53,6 +53,17 @@ _waiting_count = 0
 _last_login_error: Optional[str] = None
 _active_browser_context = None
 
+_preloaded_ref_path: Optional[str] = None
+_preloaded_project_url: Optional[str] = None
+_preload_lock = threading.Lock()
+_preload_in_progress: bool = False
+
+
+def get_preloaded_reference_path() -> Optional[str]:
+    """Returns the absolute path of the product photo currently preloaded in Google Flow."""
+    global _preloaded_ref_path
+    return _preloaded_ref_path
+
 
 def get_last_login_error() -> Optional[str]:
     """Returns the most recent error message from a login attempt, if any."""
@@ -293,27 +304,144 @@ def launch_interactive_login(timeout_seconds: int = 180) -> bool:
     return True
 
 
+def _upload_ingredient_to_prompt(page, abs_ref_path: str) -> bool:
+    """Uploads an image file to the Google Flow prompt box as an ingredient chip."""
+    if not abs_ref_path or not os.path.isfile(abs_ref_path):
+        return False
+    abs_ref_path = str(Path(abs_ref_path).resolve())
+    logger.info("Attaching product reference ingredient to Google Flow: %s", abs_ref_path)
+    try:
+        add_btn = page.locator(
+            "button[aria-label='Add ingredients to the prompt box'], button:has-text('add_circle'), button:has-text('Add ingredients')"
+        ).first
+        if not add_btn.is_visible(timeout=3000):
+            add_btn = page.locator("flow-prompt-box button:has-text('add')").first
+
+        if add_btn.is_visible(timeout=4000):
+            add_btn.click(force=True)
+            page.wait_for_timeout(1000)
+
+            upload_btn = page.locator(
+                "button.sidebar-upload-btn, button[mattooltip='Upload media'], button:has-text('Upload media')"
+            ).first
+            if upload_btn.is_visible(timeout=5000):
+                with page.expect_file_chooser(timeout=8000) as fc_info:
+                    upload_btn.click(force=True)
+                fc_info.value.set_files(abs_ref_path)
+                logger.info("Uploaded reference image via file chooser; waiting for preview...")
+
+                add_to_prompt = page.locator("button:has-text('Add to prompt')").first
+                if add_to_prompt.is_visible(timeout=14000):
+                    add_to_prompt.click(force=True)
+                    page.wait_for_timeout(1000)
+
+                    # Verify ingredient chip is visible on prompt box
+                    chip = page.locator(".prompt-ingredient-bar, .chip-container, flow-ingredient-bar").first
+                    if chip.is_visible(timeout=6000):
+                        logger.info("Attached and verified product reference ingredient chip on prompt box.")
+                        return True
+                    else:
+                        logger.info("Clicked 'Add to prompt' for product reference ingredient.")
+                        return True
+                else:
+                    logger.warning("'Add to prompt' button did not appear within 14s after uploading.")
+            else:
+                logger.warning("'Upload media' button not visible in Add ingredients panel.")
+        else:
+            logger.warning("'Add ingredients' button not found on prompt box.")
+    except Exception as upload_err:
+        logger.warning("Could not attach reference ingredient: %s", upload_err)
+
+    try:
+        page.keyboard.press("Escape")
+        page.evaluate("document.querySelectorAll('.cdk-overlay-backdrop').forEach(e => e.style.pointerEvents = 'none')")
+    except Exception:
+        pass
+    return False
+
+
+def preload_reference_image(image_path: str) -> bool:
+    """Pre-uploads a product photo into Google Flow's workspace in advance of generation.
+    
+    Triggered immediately when the product photo enters the project, so Google Flow
+    already has the ingredient attached to the prompt box before the user clicks Generate Ad.
+    """
+    global _preloaded_ref_path, _preload_in_progress
+    if not image_path or not os.path.isfile(image_path):
+        return False
+    abs_path = str(Path(image_path).resolve())
+
+    with _preload_lock:
+        if _preloaded_ref_path == abs_path:
+            logger.info("Reference image is already preloaded in Google Flow: %s", abs_path)
+            return True
+        if _preload_in_progress:
+            logger.info("Another preload is already in progress for Google Flow.")
+            return False
+        _preload_in_progress = True
+
+    try:
+        if not is_flow_profile_initialized():
+            logger.info("Google Flow profile not authenticated; skipping background preload.")
+            return False
+
+        logger.info("Acquiring lock for background reference image preload: %s", abs_path)
+        with _generation_lock:
+            from playwright.sync_api import sync_playwright
+            profile_dir = get_profile_dir()
+            with sync_playwright() as p:
+                context = _launch_flow_context(p, headless=True)
+                try:
+                    page = context.pages[0] if context.pages else context.new_page()
+                    try:
+                        page.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
+                    except Exception:
+                        pass
+                    global _preloaded_project_url
+                    proj_url = _create_fresh_project(page, title=f"Cleo - {Path(abs_path).stem}")
+                    ok = _upload_ingredient_to_prompt(page, abs_path)
+                    if ok:
+                        _preloaded_ref_path = abs_path
+                        _preloaded_project_url = proj_url
+                        logger.info("Successfully preloaded product reference ingredient into new Google Flow project: %s", proj_url)
+                        return True
+                    else:
+                        logger.warning("Failed to attach reference ingredient during background preload.")
+                        return False
+                finally:
+                    try:
+                        context.close()
+                    except Exception:
+                        pass
+    except Exception as exc:
+        logger.warning("Error during background reference image preload: %s", exc)
+        return False
+    finally:
+        _preload_in_progress = False
+
+
+def trigger_background_reference_preload(image_path: str) -> None:
+    """Dispatches preload_reference_image immediately to a daemon background thread."""
+    if not image_path or not os.path.isfile(image_path):
+        return
+    abs_path = str(Path(image_path).resolve())
+    t = threading.Thread(
+        target=preload_reference_image,
+        args=(abs_path,),
+        daemon=True,
+        name="flow-ref-preload-worker",
+    )
+    t.start()
+    logger.info("Triggered immediate background Google Flow reference preload for: %s", abs_path)
+
+
 def _run_locked_impl(**kwargs):
     """Serialize Flow automations across threads on the shared profile."""
-    global _waiting_count
-    if not _generation_lock.acquire(blocking=False):
-        with _waiting_lock:
-            _waiting_count += 1
-            pos = _waiting_count
-        logger.info("Google Flow busy — queued behind another generation (position %d).", pos)
-        try:
-            entered = time.monotonic()
-            with _generation_lock:
-                logger.info("Flow queue unblocked after %.0fs.", time.monotonic() - entered)
-        finally:
-            with _waiting_lock:
-                _waiting_count -= 1
-    else:
-        pass
-    try:
+    logger.info("Acquiring Google Flow generation lock...")
+    with _generation_lock:
+        logger.info("Google Flow lock acquired; starting automation...")
         return _generate_image_google_flow_impl(**kwargs)
-    finally:
-        _generation_lock.release()
+
 
 
 def generate_image_google_flow(
@@ -372,47 +500,14 @@ def generate_image_google_flow(
     )
 
 
-def _ensure_cleo_workspace(page, profile_dir: Path) -> str:
-    """Ensures navigation to the single, persistent 'Cleo Workspace' project.
+def _create_fresh_project(page, title: Optional[str] = None) -> str:
+    """Navigates to Google Flow and creates a brand-new, isolated project for each generation.
 
-    Requirements:
-    - First generation: connect to Google Flow, create a new project, name it 'Cleo Workspace',
-      and persist its URL.
-    - Subsequent generations: navigate directly to that same 'Cleo Workspace' project without
-      creating any new projects.
+    Prevents cross-contamination of tiles, ingredients, and prompt chips from prior runs.
     """
-    workspace_file = profile_dir / WORKSPACE_URL_FILENAME
-    stored_url: Optional[str] = None
-    if workspace_file.exists():
-        try:
-            val = workspace_file.read_text(encoding="utf-8").strip()
-            if "/project/" in val:
-                stored_url = val
-        except Exception:
-            pass
-
-    # 1. Direct navigation if workspace URL is already stored
-    if stored_url:
-        logger.info("Opening stored Cleo Workspace directly at: %s", stored_url)
-        try:
-            page.goto(stored_url, wait_until="domcontentloaded", timeout=30000)
-            page.wait_for_timeout(3500)
-            if "/project/" in page.url and "accounts.google.com" not in page.url:
-                prompt_box = page.locator("div.ProseMirror, div[contenteditable='true']").first
-                if prompt_box.is_visible(timeout=6000):
-                    logger.info("Successfully opened stored Cleo Workspace!")
-                    return page.url
-        except Exception as err:
-            logger.warning(
-                "Stored Cleo Workspace direct load failed (%s): %s; falling back to dashboard.",
-                stored_url,
-                err,
-            )
-
-    # 2. Go to Google Flow dashboard
-    logger.info("Navigating to Google Flow dashboard to find or create '%s'...", WORKSPACE_NAME)
+    logger.info("Navigating to Google Flow dashboard to create a brand-new project...")
     page.goto(TARGET_FLOW_URL, wait_until="domcontentloaded", timeout=30000)
-    page.wait_for_timeout(4000)
+    page.wait_for_timeout(3500)
 
     if "accounts.google.com" in page.url:
         logger.error("Session redirected to Google sign-in; authentication required.")
@@ -425,70 +520,38 @@ def _ensure_cleo_workspace(page, profile_dir: Path) -> str:
     except Exception:
         pass
 
-    # 3. Search dashboard for an existing 'Cleo Workspace' project
-    cleo_found = False
+    # Click New project button
+    new_btn = page.locator(
+        "button:has-text('New project'), a:has-text('New project'), [aria-label*='New project' i], button.new-project-button, button:has-text('Create project')"
+    ).first
+
+    if new_btn.is_visible(timeout=5000):
+        new_btn.click(force=True)
+    else:
+        new_btn.click()
+
+    page.wait_for_url("**/project/**", timeout=20000)
+    page.wait_for_timeout(3000)
+
+    # Rename new project with timestamp/title for clear identification in Flow account
+    project_name = title or f"Cleo Ad - {time.strftime('%b %d %H:%M')}"
     try:
-        labels = page.locator(".project-title-label, .project-card, a[href*='/project/']").all()
-        for el in labels:
-            try:
-                txt = el.inner_text().strip().lower()
-                if "cleo workspace" in txt:
-                    logger.info("Found existing 'Cleo Workspace' on dashboard; opening...")
-                    el.click(force=True)
-                    cleo_found = True
-                    break
-            except Exception:
-                pass
-    except Exception as search_err:
-        logger.debug("Dashboard search note: %s", search_err)
-
-    if cleo_found:
-        try:
-            page.wait_for_url("**/project/**", timeout=12000)
-            page.wait_for_timeout(3000)
-        except Exception:
-            pass
-
-    # 4. If not found, create a NEW project and rename it to 'Cleo Workspace'
-    if "/project/" not in page.url:
-        logger.info("No 'Cleo Workspace' project found. Creating a new project...")
-        new_btn = page.locator(
-            "button:has-text('New project'), a:has-text('New project'), [aria-label*='New project' i]"
+        title_inp = page.locator(
+            "input.editable-text-input, input[aria-label='Editable text'], [aria-label*='project name' i]"
         ).first
-        if new_btn.is_visible(timeout=3000):
-            new_btn.click(force=True)
-        else:
-            new_btn.click()
+        if title_inp.is_visible(timeout=4000):
+            title_inp.click(force=True)
+            page.keyboard.press("Control+A")
+            page.keyboard.press("Backspace")
+            page.keyboard.type(project_name, delay=10)
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(400)
+            logger.info("Successfully named new Google Flow project: '%s'", project_name)
+    except Exception as ren_err:
+        logger.debug("Project renaming note: %s", ren_err)
 
-        page.wait_for_url("**/project/**", timeout=15000)
-        page.wait_for_timeout(3500)
-
-        logger.info("Renaming newly created project to '%s'...", WORKSPACE_NAME)
-        try:
-            title_inp = page.locator(
-                "input.editable-text-input, input[aria-label='Editable text'], [aria-label*='project name' i]"
-            ).first
-            if title_inp.is_visible(timeout=5000):
-                title_inp.click(force=True)
-                page.keyboard.press("Control+A")
-                page.keyboard.press("Backspace")
-                page.keyboard.type(WORKSPACE_NAME, delay=10)
-                page.keyboard.press("Enter")
-                page.wait_for_timeout(500)
-                logger.info("Successfully renamed project to '%s'", WORKSPACE_NAME)
-        except Exception as ren_err:
-            logger.warning("Could not set project title to '%s': %s", WORKSPACE_NAME, ren_err)
-
-    # 5. Persist the project URL so all future generations go straight to it
-    current_url = page.url
-    if "/project/" in current_url:
-        logger.info("Saving persistent Cleo Workspace URL: %s", current_url)
-        try:
-            workspace_file.write_text(current_url, encoding="utf-8")
-        except Exception as we:
-            logger.warning("Could not persist workspace URL file: %s", we)
-
-    return current_url
+    logger.info("Fresh Google Flow project initialized at: %s", page.url)
+    return page.url
 
 
 def _clear_stale_prompt_chips(page, max_rounds: int = 5) -> int:
@@ -705,6 +768,7 @@ def _generate_image_google_flow_impl(
     reference_image_path: Optional[str] = None,
 ) -> Optional[Image.Image]:
     """Internal implementation of Google Flow automation executed on a non-asyncio thread."""
+    global _preloaded_ref_path, _preloaded_project_url
     profile_dir = get_profile_dir()
     logger.info(
         "Starting Google Flow ghost user automation (profile=%s, ref_image=%s)...",
@@ -776,74 +840,30 @@ def _generate_image_google_flow_impl(
                 # ignored (see _on_response docstring).
                 page.on("response", _on_response)
 
-                # Ensure we are inside the persistent "Cleo Workspace"
-                workspace_url = _ensure_cleo_workspace(page, profile_dir)
-                logger.info("Inside Cleo Workspace at: %s", workspace_url)
-
-                # The persistent workspace keeps the PREVIOUS session's
-                # ingredient chips attached to the prompt box (e.g. an old Air
-                # Jordan product shot). A prompt-box clear does not remove
-                # those chips, so generation would use the stale product
-                # instead of the uploaded reference. Remove every removable
-                # chip before doing anything else.
-                try:
-                    _clear_stale_prompt_chips(page)
-                except Exception as chip_err:
-                    logger.warning("Stale-chip cleanup note: %s", chip_err)
-
-                # Dismiss any overlay backdrops or dialogs
-                try:
-                    page.keyboard.press("Escape")
-                    page.evaluate("document.querySelectorAll('.cdk-overlay-backdrop').forEach(e => e.style.pointerEvents = 'none')")
-                except Exception:
-                    pass
-
-                # Upload reference image if provided
+                # Fresh isolated project for every generation (no cross-contamination)
+                abs_target_ref = str(Path(reference_image_path).resolve()) if reference_image_path and os.path.isfile(reference_image_path) else None
                 has_uploaded_ref = False
-                if reference_image_path and os.path.isfile(reference_image_path):
-                    abs_ref_path = str(Path(reference_image_path).resolve())
-                    logger.info("Attaching product reference ingredient: %s", abs_ref_path)
+
+                # 1. Use preloaded project if already created for this exact reference photo
+                if abs_target_ref and _preloaded_ref_path == abs_target_ref and _preloaded_project_url:
+                    logger.info("Opening freshly preloaded project directly at: %s", _preloaded_project_url)
                     try:
-                        add_btn = page.locator(
-                            "button[aria-label='Add ingredients to the prompt box'], button:has-text('add_circle'), button:has-text('Add ingredients')"
-                        ).first
-                        if not add_btn.is_visible(timeout=3000):
-                            add_btn = page.locator("flow-prompt-box button:has-text('add')").first
+                        page.goto(_preloaded_project_url, wait_until="domcontentloaded", timeout=25000)
+                        page.wait_for_timeout(2500)
+                        chip = page.locator(".prompt-ingredient-bar, .chip-container, flow-ingredient-bar").first
+                        if chip.is_visible(timeout=3000):
+                            has_uploaded_ref = True
+                            logger.info("Verified preloaded ingredient chip in new project!")
+                    except Exception as open_err:
+                        logger.warning("Could not open preloaded project %s: %s", _preloaded_project_url, open_err)
 
-                        if add_btn.is_visible(timeout=4000):
-                            add_btn.click(force=True)
-                            page.wait_for_timeout(1000)
-
-                            upload_btn = page.locator(
-                                "button.sidebar-upload-btn, button[mattooltip='Upload media'], button:has-text('Upload media')"
-                            ).first
-                            if upload_btn.is_visible(timeout=5000):
-                                with page.expect_file_chooser(timeout=8000) as fc_info:
-                                    upload_btn.click(force=True)
-                                fc_info.value.set_files(abs_ref_path)
-                                logger.info("Uploaded reference image via file chooser; waiting for preview...")
-
-                                add_to_prompt = page.locator("button:has-text('Add to prompt')").first
-                                if add_to_prompt.is_visible(timeout=12000):
-                                    add_to_prompt.click(force=True)
-                                    page.wait_for_timeout(1000)
-
-                                    # Verify ingredient chip is visible on prompt box
-                                    chip = page.locator(".prompt-ingredient-bar, .chip-container").first
-                                    if chip.is_visible(timeout=6000):
-                                        has_uploaded_ref = True
-                                        logger.info("Attached and verified product reference ingredient chip on prompt box.")
-                                    else:
-                                        has_uploaded_ref = True
-                                        logger.info("Clicked 'Add to prompt' for product reference ingredient.")
-                                else:
-                                    logger.warning("'Add to prompt' button did not appear within 12s after uploading.")
-                            else:
-                                logger.warning("'Upload media' button not visible in Add ingredients panel.")
-                        else:
-                            logger.warning("'Add ingredients' button not found on prompt box.")
-                    except Exception as upload_err:
-                        logger.warning("Could not attach reference ingredient: %s", upload_err)
+                # 2. Otherwise create a brand-new project right now for this generation
+                if not has_uploaded_ref:
+                    proj_title = f"Cleo - {Path(abs_target_ref).stem}" if abs_target_ref else f"Cleo Ad - {time.strftime('%b %d %H:%M')}"
+                    project_url = _create_fresh_project(page, title=proj_title)
+                    logger.info("Created brand-new Google Flow project at: %s", project_url)
+                    if abs_target_ref:
+                        has_uploaded_ref = _upload_ingredient_to_prompt(page, abs_target_ref)
 
                 # Dismiss any dialogs that may have remained open after upload
                 try:
@@ -881,8 +901,13 @@ def _generate_image_google_flow_impl(
 
                 final_prompt = cleaned_prompt
                 if has_uploaded_ref:
-                    if not any(k in final_prompt.lower() for k in ["using the uploaded reference", "reference product", "hero centerpiece", "hero subject", "attached reference", "attached product"]):
-                        final_prompt = f"Using the attached reference product image as the central hero centerpiece: {final_prompt}"
+                    ref_prefix = (
+                        "Keep the exact product from the attached reference photo 100% authentic and identical: "
+                        "preserve its exact form factor, shape, proportions, labels, typography, logos, and colors without altering or re-imagining the product. "
+                        "Seamlessly integrate this exact product into the scene: "
+                    )
+                    if not any(k in final_prompt.lower() for k in ["keep the exact product", "preserve its exact form factor"]):
+                        final_prompt = f"{ref_prefix}{final_prompt}"
                 elif reference_image_path and os.path.isfile(reference_image_path):
                     if not any(k in final_prompt.lower() for k in ["commercial advertising", "commercial product", "commercial poster"]):
                         final_prompt = f"Full commercial product advertising poster: {final_prompt}"
@@ -909,20 +934,47 @@ def _generate_image_google_flow_impl(
 
                 logger.info("Focusing prompt box and typing prompt (%d chars)...", len(final_prompt))
 
-                # Snapshot every <img> src currently on the page (workspace
-                # gallery, ingredient previews, header art). The DOM fallback
-                # below will refuse to return any of these as the "generated"
-                # image. Taken AFTER the reference upload so the ingredient
-                # preview itself is on the pretext list too.
+                # Snapshot all existing tile images and the initial first tile on the canvas
+                # so the generated image can be detected immediately upon completion.
+                existing_tile_srcs: set[str] = set()
+                first_tile_src_before: Optional[str] = None
                 try:
-                    dom_before: set[str] = set(
+                    tile_snapshot = page.evaluate("""() => {
+                        const imgs = Array.from(document.querySelectorAll(
+                            'flow-grid-tile-container img, flow-image-tile img, img.image, flow-tile-container img'
+                        )).map(i => i.src || '').filter(Boolean);
+                        const firstTile = document.querySelector('flow-grid-tile-container, flow-tile-container');
+                        const firstImg = firstTile ? firstTile.querySelector('img') : null;
+                        return {
+                            all: imgs,
+                            firstSrc: firstImg ? (firstImg.src || null) : null
+                        };
+                    }""")
+                    existing_tile_srcs = set(tile_snapshot.get("all") or [])
+                    first_tile_src_before = tile_snapshot.get("firstSrc")
+                except Exception as snap_err:
+                    logger.debug("Tile pre-snapshot note: %s", snap_err)
+                logger.info("Pre-generation canvas snapshot: %d tile image(s).", len(existing_tile_srcs))
+
+                # Broad pre-generation snapshot of EVERY <img> src on the page
+                # (workspace gallery, ingredient previews, header art), with the
+                # query string stripped. The generic DOM fallback in the wait
+                # loop refuses any candidate whose base src appears here, so a
+                # lazy-re-encoded OLD gallery thumbnail can never pose as the
+                # freshly generated poster.
+                dom_before: set[str] = set()
+                try:
+                    dom_before = set(
                         page.evaluate(
-                            "() => Array.from(document.images).map(i => i.src || '').filter(Boolean)"
+                            "() => Array.from(document.images)"
+                            ".map(i => (i.src || '').split('?')[0])"
+                            ".filter(Boolean)"
                         )
+                        or []
                     )
-                except Exception:
-                    dom_before = set()
-                logger.info("Pre-generation DOM image snapshot: %d src(s).", len(dom_before))
+                except Exception as snap_err:
+                    logger.debug("Full-DOM pre-snapshot note: %s", snap_err)
+                logger.info("Pre-generation full-DOM snapshot: %d image src(s).", len(dom_before))
 
                 # Locate prompt editor in workspace
                 prompt_element = page.locator(
@@ -957,145 +1009,242 @@ def _generate_image_google_flow_impl(
                 # collected.
                 gen_state["started"] = True
                 captured_image_bytes.clear()
-                page.wait_for_timeout(3000)
+                page.wait_for_timeout(2000)
 
                 # Wait for generated image
                 logger.info("Waiting for generated image from Google Flow (timeout=%ds)...", timeout)
                 wait_start = time.time()
                 target_aspect = _parse_aspect_ratio_float(aspect_ratio)
-                # The uploaded reference, for "is this capture just my own raw
-                # product photo back again?" rejection.
                 ref_img: Optional[Image.Image] = None
                 if reference_image_path and os.path.isfile(reference_image_path):
                     try:
                         ref_img = Image.open(reference_image_path).convert("RGB")
                     except Exception:
                         ref_img = None
-                # Emergency fallback: an off-resume / uncaptured candidate we
-                # keep around for a late rescue if nothing better arrives.
+
                 fallback_off_aspect: Optional[Image.Image] = None
+
                 while time.time() - wait_start < timeout:
                     elapsed = time.time() - wait_start
                     late_rescue_deadline = timeout * 0.75
 
-                    # 1. Network intercepted image bytes — ranked by
-                    #    content-fit, not merely largest: candidates that are
-                    #    pixel-near-identical to the uploaded reference are
-                    #    discarded (that IS the ingredient preview re-served
-                    #    after Start under a fresh URL), and candidates whose
-                    #    aspect matches the requested poster format are
-                    #    preferred over the largest blob.
+                    # 1. Primary retrieval: Inspect the top-most tile on the Google Flow canvas
+                    try:
+                        tile_info = page.evaluate("""() => {
+                            const tile = document.querySelector('flow-grid-tile-container, flow-tile-container');
+                            if (!tile) return null;
+                            const img = tile.querySelector('img.image, img[src*="/asb/"], img[src*="flow-content"], img');
+                            const prog = tile.querySelector('[class*="progress"], [class*="percentage"], [class*="loading"]');
+                            return {
+                                hasImg: !!img,
+                                src: img ? (img.src || null) : null,
+                                naturalWidth: img ? img.naturalWidth : 0,
+                                naturalHeight: img ? img.naturalHeight : 0,
+                                prog: prog ? prog.textContent.trim() : null
+                            };
+                        }""")
+
+                        if tile_info and tile_info.get("prog"):
+                            logger.info("Google Flow generation progress: %s", tile_info["prog"])
+
+                        if tile_info and tile_info.get("src") and tile_info.get("naturalWidth", 0) > 0:
+                            cand_url = tile_info["src"]
+                            if cand_url != first_tile_src_before and cand_url not in existing_tile_srcs:
+                                high_res_url = re.sub(r"=s\d+(-[a-z]+)?$", "=s1600-rw", cand_url) if "=s" in cand_url else cand_url
+                                resp = context.request.get(high_res_url)
+                                if resp.status != 200 and high_res_url != cand_url:
+                                    resp = context.request.get(cand_url)
+                                if resp.status == 200:
+                                    img = Image.open(io.BytesIO(resp.body())).convert("RGBA")
+                                    if not _too_similar_to_reference(img, ref_img):
+                                        gen_aspect = img.width / float(img.height)
+                                        aspect_ok = target_aspect is None or (
+                                            abs(gen_aspect - target_aspect) / max(target_aspect, 1e-6) <= 0.20
+                                        )
+                                        if aspect_ok or elapsed >= late_rescue_deadline:
+                                            logger.info(
+                                                "Successfully retrieved generated image from Google Flow tile (%dx%d, %d bytes)",
+                                                img.width,
+                                                img.height,
+                                                len(resp.body()),
+                                            )
+                                            return img
+                                        elif fallback_off_aspect is None:
+                                            fallback_off_aspect = img
+                    except Exception as tile_err:
+                        logger.debug("Tile inspection note: %s", tile_err)
+
+                    # 2. Secondary retrieval: Scan all newly appeared tiles on the canvas
+                    try:
+                        new_tiles = page.evaluate("""(seenList) => {
+                            const seen = new Set(seenList);
+                            const imgs = Array.from(document.querySelectorAll(
+                                'flow-grid-tile-container img, flow-image-tile img, img.image'
+                            ));
+                            return imgs.map(i => ({
+                                src: i.src || '',
+                                w: i.naturalWidth || 0,
+                                h: i.naturalHeight || 0
+                            })).filter(x => x.src && !seen.has(x.src) && x.w > 100);
+                        }""", list(existing_tile_srcs))
+
+                        for tile_item in new_tiles:
+                            cand_url = tile_item["src"]
+                            high_res_url = re.sub(r"=s\d+(-[a-z]+)?$", "=s1600-rw", cand_url) if "=s" in cand_url else cand_url
+                            resp = context.request.get(high_res_url)
+                            if resp.status != 200 and high_res_url != cand_url:
+                                resp = context.request.get(cand_url)
+                            if resp.status == 200:
+                                img = Image.open(io.BytesIO(resp.body())).convert("RGBA")
+                                if not _too_similar_to_reference(img, ref_img):
+                                    gen_aspect = img.width / float(img.height)
+                                    aspect_ok = target_aspect is None or (
+                                        abs(gen_aspect - target_aspect) / max(target_aspect, 1e-6) <= 0.20
+                                    )
+                                    if aspect_ok or elapsed >= late_rescue_deadline:
+                                        logger.info(
+                                            "Successfully retrieved generated image from new canvas tile (%dx%d, %d bytes)",
+                                            img.width,
+                                            img.height,
+                                            len(resp.body()),
+                                        )
+                                        return img
+                                    elif fallback_off_aspect is None:
+                                        fallback_off_aspect = img
+                    except Exception as scan_err:
+                        logger.debug("Canvas scan note: %s", scan_err)
+
+                    # 3. Generic DOM fallback — independent of Flow's internal
+                    #    tile markup (regression-safe): ANY large (>=200x200)
+                    #    <img> whose src is NEW vs the pre-generation snapshot,
+                    #    and which does NOT live inside the prompt box (the
+                    #    freshly-uploaded ingredient preview re-renders under a
+                    #    NEW src after Start), is a poster candidate. Captured
+                    #    by element screenshot, so the CDN host / src scheme
+                    #    (lh3, flow-content, blob, /asb, …) is irrelevant —
+                    #    this is the net that used to make extraction work.
+                    if elapsed >= 6:
+                        try:
+                            marked = page.evaluate(
+                                """(seenList) => {
+                                    const seen = new Set(seenList);
+                                    document.querySelectorAll(
+                                        'img[data-cleo-cand]'
+                                    ).forEach(e => e.removeAttribute('data-cleo-cand'));
+                                    const pb = document.querySelector(
+                                        "div.ProseMirror, div[contenteditable='true']");
+                                    let promptBox = null;
+                                    if (pb) {
+                                        promptBox = pb.closest('form') || pb.parentElement;
+                                        for (let i = 0; i < 3 && promptBox; i++) {
+                                            promptBox = promptBox.parentElement;
+                                        }
+                                    }
+                                    const marked = [];
+                                    for (const el of document.images) {
+                                        const src = (el.src || '').split('?')[0];
+                                        if (!src || seen.has(src)) continue;
+                                        if (promptBox) {
+                                            let n = el;
+                                            let inside = false;
+                                            while (n) {
+                                                if (n === promptBox) { inside = true; break; }
+                                                n = n.parentElement;
+                                            }
+                                            if (inside) continue;
+                                        }
+                                        const r = el.getBoundingClientRect();
+                                        if (r.width < 200 || r.height < 200) continue;
+                                        el.setAttribute('data-cleo-cand', 'y');
+                                        marked.push({ w: r.width, h: r.height });
+                                    }
+                                    return marked;
+                                }""",
+                                list(dom_before),
+                            )
+                        except Exception as mark_err:
+                            logger.debug("DOM candidate marking note: %s", mark_err)
+                            marked = []
+                        if marked:
+                            cands = page.locator("img[data-cleo-cand='y']").all()
+                            # Rank by rendered aspect vs the requested ratio so
+                            # an aspect-matching tile always beats a big blob;
+                            # ties resolved newest-last-in-DOM first (reversed).
+                            def _aspect_rank(i: int):
+                                w, h = marked[i].get("w", 0), marked[i].get("h", 0)
+                                el_aspect = (w / h) if h else 0.0
+                                dist = (
+                                    abs(el_aspect - target_aspect) / max(target_aspect, 1e-6)
+                                    if target_aspect else 0.0
+                                )
+                                return (dist, -(w * h), -i)
+
+                            order = sorted(range(len(cands)), key=_aspect_rank)
+                            for idx in order:
+                                if idx >= len(cands):
+                                    continue  # page re-rendered; retry next cycle
+                                try:
+                                    screenshot_bytes = cands[idx].screenshot()
+                                except Exception:
+                                    continue
+                                if len(screenshot_bytes) <= 30_000:
+                                    continue
+                                try:
+                                    img = Image.open(io.BytesIO(screenshot_bytes)).convert("RGBA")
+                                except Exception:
+                                    continue
+                                if _too_similar_to_reference(img, ref_img):
+                                    continue
+                                gen_aspect = img.width / float(img.height)
+                                aspect_ok = target_aspect is None or (
+                                    abs(gen_aspect - target_aspect) / max(target_aspect, 1e-6) <= 0.20
+                                )
+                                if aspect_ok:
+                                    logger.info(
+                                        "Scraped fresh rendered image from DOM (%d bytes, %dx%d)",
+                                        len(screenshot_bytes),
+                                        img.width,
+                                        img.height,
+                                    )
+                                    return img
+                                if fallback_off_aspect is None:
+                                    fallback_off_aspect = img
+
+                    # 4. Parallel Network Interceptor Fallback
                     if captured_image_bytes:
                         captured_image_bytes.sort(key=lambda b: len(b), reverse=True)
                         for raw_data in list(captured_image_bytes):
                             try:
                                 img = Image.open(io.BytesIO(raw_data)).convert("RGBA")
                             except Exception as img_err:
-                                logger.warning("Failed to open intercepted image bytes: %s", img_err)
                                 captured_image_bytes.remove(raw_data)
                                 continue
                             if _too_similar_to_reference(img, ref_img):
-                                logger.info(
-                                    "Rejected capture identical to the uploaded reference (raw product photo, %d bytes).",
-                                    len(raw_data),
-                                )
                                 captured_image_bytes.remove(raw_data)
                                 continue
                             gen_aspect = img.width / float(img.height)
                             aspect_ok = target_aspect is None or (
-                                abs(gen_aspect - target_aspect) / max(target_aspect, 1e-6) <= 0.15
+                                abs(gen_aspect - target_aspect) / max(target_aspect, 1e-6) <= 0.20
                             )
                             if aspect_ok:
                                 logger.info(
-                                    "Successfully received generated image from Google Flow (%d bytes, %dx%d, aspect %.3f)",
+                                    "Successfully received generated image from network stream (%d bytes, %dx%d)",
                                     len(raw_data),
                                     img.width,
                                     img.height,
-                                    gen_aspect,
                                 )
                                 return img
                             if fallback_off_aspect is None:
                                 fallback_off_aspect = img
-                            continue
 
-                    # Late rescue: nothing aspect-correct arrived but we do
-                    # hold a plausible fresh capture — better to ship it than
-                    # fall back to a static plate.
-                    if (
-                        fallback_off_aspect is not None
-                        and elapsed >= late_rescue_deadline
-                        and not captured_image_bytes
-                    ):
+                    # Late rescue fallback
+                    if fallback_off_aspect is not None and elapsed >= late_rescue_deadline:
                         logger.warning(
-                            "No %s-shaped capture arrived; using best fresh AI image (%dx%d) as a late rescue.",
-                            aspect_ratio or "target",
+                            "Using best fresh AI image (%dx%d) as late rescue.",
                             fallback_off_aspect.width,
                             fallback_off_aspect.height,
                         )
                         return fallback_off_aspect
-
-                    # 2. DOM fallback — gated until 10s of real waiting. Skips:
-                    #    - images whose src existed BEFORE generation
-                    #    - images living inside the prompt box (the freshly
-                    #      uploaded ingredient preview re-renders with a NEW
-                    #      src after Start, so a src-only check misses it)
-                    #    - images pixel-near-identical to the reference photo
-                    #    - off-aspect images until the late-rescue deadline
-                    try:
-                        if elapsed >= 10:
-                            imgs = page.locator(
-                                "img[src*='blob:'], img[src*='flow-content.google'], img[src*='asb']"
-                            ).all()
-                            for img_loc in reversed(imgs):
-                                try:
-                                    src = (img_loc.get_attribute("src") or "").split("?")[0]
-                                    if src and src in dom_before:
-                                        continue  # pre-existing workspace/ingredient image
-                                    inside_prompt_box = img_loc.evaluate(
-                                        """el => {
-                                            const pb = document.querySelector(
-                                                "div.ProseMirror, div[contenteditable='true']");
-                                            if (!pb) return false;
-                                            let box = pb.closest("form");
-                                            if (!box) {
-                                                let p = pb;
-                                                for (let i = 0; i < 3 && p; i++) p = p.parentElement;
-                                                box = p;
-                                            }
-                                            let n = el;
-                                            while (n) {
-                                                if (n === box) return true;
-                                                n = n.parentElement;
-                                            }
-                                            return false;
-                                        }"""
-                                    )
-                                    if inside_prompt_box:
-                                        continue  # own ingredient preview, not a result
-                                    bbox = img_loc.bounding_box()
-                                    if bbox and bbox["width"] > 200 and bbox["height"] > 200:
-                                        screenshot_bytes = img_loc.screenshot()
-                                        if len(screenshot_bytes) > 30_000:
-                                            img = Image.open(io.BytesIO(screenshot_bytes)).convert("RGBA")
-                                            if _too_similar_to_reference(img, ref_img):
-                                                continue  # raw reference photo, not the poster
-                                            gen_aspect = img.width / float(img.height)
-                                            aspect_ok = target_aspect is None or (
-                                                abs(gen_aspect - target_aspect) / max(target_aspect, 1e-6) <= 0.15
-                                            )
-                                            if not aspect_ok and elapsed < late_rescue_deadline:
-                                                continue
-                                            logger.info(
-                                                "Scraped rendered image from DOM (%d bytes, %dx%d)",
-                                                len(screenshot_bytes),
-                                                img.width,
-                                                img.height,
-                                            )
-                                            return img
-                                except Exception:
-                                    continue
-                    except Exception:
-                        pass
 
                     page.wait_for_timeout(1500)
 
@@ -1110,6 +1259,8 @@ def _generate_image_google_flow_impl(
                 return None
 
             finally:
+                _preloaded_ref_path = None
+                _preloaded_project_url = None
                 try:
                     context.close()
                 except Exception:

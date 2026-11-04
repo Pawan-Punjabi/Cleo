@@ -119,11 +119,6 @@ class AdGenerationRequest(BaseModel):
     copy_layout: str = ""
     mood_tags: list[str] = []
     aspect_ratio: str = ""
-    # Creative variation packs (2026-10-27): the panel's free-text art
-    # direction voice; variation_seed defaults to the run id so no client
-    # plumbing is needed. Absent seed → legacy unvaried template.
-    art_direction_text: str = ""
-    variation_seed: str = ""
 
 
 def _load_brand_kit_or_404(brand_id: str) -> dict | None:
@@ -227,6 +222,15 @@ async def ingest_product(
                 "recommended_text_color": "#ffffff",
             }
 
+    # Immediately dispatch background preload to Google Flow so the ingredient is ready before generation starts
+    preload_target = clean_paths[0] if clean_paths else (raw_paths[0] if raw_paths else None)
+    if preload_target and os.path.isfile(preload_target):
+        try:
+            from app.llm.google_flow import trigger_background_reference_preload
+            trigger_background_reference_preload(preload_target)
+        except Exception as preload_err:
+            logger.debug("Google Flow preload dispatch note: %s", preload_err)
+
     return {
         "status": "success",
         "product_name": product_name,
@@ -315,10 +319,6 @@ async def generate_ad(req: AdGenerationRequest):
         "copy_layout": req.copy_layout,
         "mood_tags": req.mood_tags,
         "aspect_ratio": req.aspect_ratio,
-        # Creative variation packs: seed defaults to the run id (deterministic
-        # per run, new look per run); the panel's art-direction rides verbatim.
-        "variation_seed": req.variation_seed or run_id,
-        "art_direction_text": req.art_direction_text or "",
         "ratios": [req.aspect_ratio] if req.aspect_ratio else [],
     }
     
@@ -513,6 +513,15 @@ def ingest_url(req: UrlIngestRequest):
     description = metadata.description
     if not description:
         description = metadata.title
+
+    # Immediately dispatch background preload to Google Flow for scraped product image
+    preload_target = clean_path if os.path.isfile(clean_path) else (raw_path if os.path.isfile(raw_path) else None)
+    if preload_target:
+        try:
+            from app.llm.google_flow import trigger_background_reference_preload
+            trigger_background_reference_preload(preload_target)
+        except Exception as preload_err:
+            logger.debug("Google Flow preload dispatch note: %s", preload_err)
 
     return {
         "status": "success",
