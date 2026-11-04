@@ -124,3 +124,4 @@ class AdEngineState(TypedDict):
     # Additive; absent → steps 2-4 no-op and the template floor stays.
     design_concepts: Optional[dict[str, Any]]   # selected/ranked/considered
     product_vision: Optional[dict[str, Any]]    # Phase D analyzer output
+    render_critique: Optional[dict[str, Any]]   # Phase E critic output (additive)

@@ -6,8 +6,10 @@ logger = logging.getLogger(__name__)
 
 from app.agents.state import AdEngineState
 from app.agents.design_loop.lint import lint_prompt
+from app.agents.design_loop.revise import run_critique_rounds
 from app.canva_engine.layout_adapter import adapt_layout_for_aspect_ratio
 from app.canva_engine.renderer import poster_to_base64
+from app.cv_tools.render_critique import critique_render
 from PIL import Image
 from app.llm.image_gen import generate_commercial_ad_ratios, generate_image_from_prompt
 from app.render.engine import PilRenderEngine
@@ -146,6 +148,11 @@ def run_canvas_builder_agent(state: AdEngineState) -> AdEngineState:
                 getattr(ai_posters, "is_full_ai_poster", False),
             )
 
+    # The active aspect owns the critique loop (step 6): "1:1" when present,
+    # else the first requested ratio.
+    active_asp = "1:1" if "1:1" in aspect_ratios else aspect_ratios[0]
+    active_poster = None
+
     for ar in aspect_ratios:
         # Scene-only pipeline: the layout is plan data (including the reserved
         # text zones); the PIL renderer never draws the text elements.
@@ -194,6 +201,89 @@ def run_canvas_builder_agent(state: AdEngineState) -> AdEngineState:
         filename = f"{render_filename(ar)}.png"
         poster.save(os.path.join(iter_dir, filename), format="PNG")
         rendered_image_urls[ar] = f"/static/renders/{run_id}/{iter_dirname}/{filename}"
+
+        if ar == active_asp:
+            active_poster = poster
+
+    # --- Vision Critic (design-reasoning loop, step 6) --------------------- #
+    # CV critique of the ACTIVE aspect's render — facts always, recorded in
+    # state["render_critique"]. The revise+re-render loop (step 7) is live-only
+    # (offline no-op), ≤2 rounds, improvement-gated: the latest GOOD render
+    # ships (D-10). Other ratios keep their derived renders — no extra Flow
+    # calls for them; the final (improved) prompt updates the variant spec.
+    active_concept = (
+        ((state.get("design_concepts") or {}).get("selected") or {}).get(active_var) or {}
+    )
+    initial_critique = critique_render(
+        active_poster,
+        aspect_ratio=active_asp,
+        negative_space_zone=active_concept.get("negative_space_zone"),
+        concept_title=str(active_concept.get("title") or ""),
+    )
+    state["render_critique"] = initial_critique
+
+    if initial_critique["flags"] and initial_critique["score"] < 70 and is_live():
+        def _render_active_with(round_prompt: str):
+            layout = canvas_layouts.get(active_asp) or {}
+            backdrop = generate_image_from_prompt(
+                round_prompt,
+                aspect_ratio=active_asp,
+                model=image_model,
+                reference_image_path=ref_image_path,
+                staging_archetype=staging_archetype,
+            )
+            render_layout = dict(layout)
+            if backdrop is not None:
+                canvas_w = layout.get("width", 1080)
+                canvas_h = layout.get("height", 1080)
+                backdrop_img = backdrop.copy().convert("RGBA")
+                if backdrop_img.size != (canvas_w, canvas_h):
+                    backdrop_img = backdrop_img.resize(
+                        (canvas_w, canvas_h), Image.Resampling.LANCZOS
+                    )
+                render_layout["background_image"] = backdrop_img
+                render_layout["full_ai_poster"] = True
+            round_poster = engine.render(
+                render_layout, None, [], logo_path, variant_spec=variant_spec
+            )
+            critique_next = critique_render(
+                round_poster,
+                aspect_ratio=active_asp,
+                negative_space_zone=active_concept.get("negative_space_zone"),
+                concept_title=str(active_concept.get("title") or ""),
+            )
+            return critique_next, {
+                "poster": round_poster,
+                "backdrop": backdrop,
+            }
+
+        def _adopt(artifacts: dict) -> None:
+            # Adoption persists the round: the poster overwrites the active
+            # aspect's file (same iteration-scoped path), the backdrop
+            # overwrites its file, and the state dicts point at them.
+            artifacts["poster"].save(
+                os.path.join(iter_dir, f"{render_filename(active_asp)}.png"), format="PNG"
+            )
+            if artifacts.get("backdrop") is not None:
+                bg_path = os.path.join(iter_dir, f"backdrop_{render_filename(active_asp)}.png")
+                artifacts["backdrop"].convert("RGB").save(bg_path, format="PNG")
+            rendered_images[active_asp] = poster_to_base64(artifacts["poster"])
+            rendered_image_urls[active_asp] = (
+                f"/static/renders/{run_id}/{iter_dirname}/{render_filename(active_asp)}.png"
+            )
+
+        final_prompt, final_critique, rounds_used = run_critique_rounds(
+            prompt,
+            initial_critique,
+            render_again=_render_active_with,
+            adopt=_adopt,
+        )
+        state["render_critique"] = final_critique
+        if rounds_used and final_prompt != prompt:
+            # The surviving ratios derive from the final improved prompt —
+            # no new Flow calls for them (locked decision).
+            variant_spec["image_prompt"] = final_prompt
+            state["image_prompt"] = final_prompt
 
     state["canvas_layouts"] = canvas_layouts
     state["rendered_images"] = rendered_images
