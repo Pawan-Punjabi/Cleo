@@ -82,12 +82,14 @@ def compose_scene_prompt(
     aspect_ratio: str = "1:1",
     has_reference_image: bool = False,
     custom_directives: str = "",
+    vision: dict | None = None,
 ) -> str:
     """One concept → one natural-language scene paragraph + text block.
 
     Plain scene description, never a keyword list: where the product sits,
     what surrounds it, light direction and color, camera angle, and which
-    area stays clean for the typography.
+    area stays clean for the typography. ``vision`` (Phase D analyzer facts)
+    adds a grounding sentence so the scene respects the actual photo.
     """
     concept = concept or {}
     product = str(product_name or "the featured product").strip()
@@ -123,6 +125,13 @@ def compose_scene_prompt(
     directives = str(custom_directives or "").strip().rstrip(". ")
     if directives:
         sentences.append(f"Honor these creative directives: {directives}.")
+
+    # Phase D: hybrid vision grounding — the scene respects the actual photo.
+    vision_digest = str((vision or {}).get("vision_digest") or "").strip().rstrip(".")
+    if vision_digest:
+        sentences.append(
+            f"Ground the product as shown in the reference photo: {vision_digest}."
+        )
 
     base = " ".join(sentences)
     return append_poster_text_block(

@@ -1,6 +1,7 @@
 import copy
 import json
 import logging
+import os
 import re
 from typing import Optional
 
@@ -11,6 +12,7 @@ from app.agents.badge_engine import apply_badge_engine
 from app.agents.design_loop import compose as design_compose
 from app.agents.design_loop import concepts as design_concepts
 from app.agents.design_loop.lint import lint_prompt
+from app.cv_tools.vision_facts import analyze_product_image
 from app.llm.gemini import complete_json, is_live, stream_completion
 
 # ---------------------------------------------------------------------------
@@ -432,6 +434,23 @@ from app.agents.design_loop.compose import (  # noqa: E402,F401
 )
 
 
+def _first_existing_product_image(state: AdEngineState) -> str:
+    """The analyzer reads the CLEAN cutout first, then the raw upload.
+
+    Returns the first path that exists on disk; empty string when none do
+    (offline tests pass placeholder names — the analyzer is skipped then).
+    """
+    for key in ("clean_image_paths", "raw_image_paths"):
+        for path in state.get(key) or []:
+            if path and os.path.isfile(str(path)):
+                return str(path)
+    for key in ("clean_image_path", "raw_image_path"):
+        path = state.get(key)
+        if path and os.path.isfile(str(path)):
+            return str(path)
+    return ""
+
+
 def run_art_director_agent(state: AdEngineState) -> AdEngineState:
     """Agent 2: Visual Art Director Agent.
 
@@ -569,6 +588,22 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
     is_google_flow = any(m in image_model for m in ["google/flow", "google-flow", "flow.google"])
     is_full_poster = is_google_flow or bool(has_ref_image and state.get("full_poster", True))
 
+    # --- Product Vision Analyzer (design-reasoning loop, step 1) ----------- #
+    # Hybrid CV + Gemini: deterministic facts from the actual photo, semantic
+    # judgment only when a key is present. Never raises; absent/skipped when
+    # no readable reference image exists.
+    product_vision = None
+    if has_ref_image:
+        ref_path = _first_existing_product_image(state)
+        if ref_path:
+            try:
+                product_vision = analyze_product_image(ref_path)
+            except Exception:
+                logger.warning("Vision analyzer failed; continuing without grounding.", exc_info=True)
+                product_vision = None
+            if product_vision:
+                state["product_vision"] = product_vision
+
     # --- Design-reasoning loop (steps 2-4) --------------------------------- #
     # On the Flow full-poster path ONLY: concepts → filter → compose. The
     # structured template stays as the D-10 offline floor (locked decision).
@@ -581,6 +616,7 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
                 intel=intel,
                 palette_data=palette,
                 seed_extra=f"{offer_obj}|{resolved_arch}",
+                vision=product_vision,
             )
             state["design_concepts"] = concept_block
         except Exception:
@@ -595,6 +631,7 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
             aspect_ratio=aspect_ratio,
             has_reference_image=has_ref_image,
             custom_directives=custom_directives,
+            vision=product_vision,
         )
         prompt_a = design_compose.compose_scene_prompt(
             selected["A"],

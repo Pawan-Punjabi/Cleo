@@ -183,14 +183,20 @@ def _offline_concepts(product_name: str, intel: dict, n: int, seed: int) -> list
     return concepts
 
 
-def _gemini_concepts(product_name: str, intel: dict, n: int) -> Optional[list[dict]]:
+def _gemini_concepts(product_name: str, intel: dict, n: int, vision_digest: str = "") -> Optional[list[dict]]:
     """One-shot Gemini synthesis; never raises, None on any failure (D-10)."""
     if not is_live():
         return None
+    vision_line = (
+        f"The product photo shows: {vision_digest} — keep the scene consistent with it."
+        if vision_digest
+        else ""
+    )
     prompt = f"""
 Act as a creative director. Product: {product_name}
 Target audience: {intel.get('target_audience')}
 Core USP: {intel.get('core_usp')}
+{vision_line}
 Generate STRICT JSON: {{"concepts": [ ... {n} concepts ... ]}}.
 Each concept: title, scene (where the product sits, one sentence), camera
 (angle/lighting direction), lighting (style + direction), color_grade,
@@ -315,6 +321,38 @@ def map_concepts_to_variants(ranked: list[dict]) -> dict:
     return {"A": best, "B": most_divergent}
 
 
+def _apply_vision_bias(ranked: list[dict], vision: dict) -> list[dict]:
+    """Deterministic offline fit-bias from the CV facts (step 1 → step 3).
+
+    The reference photo's measured look nudges which scene ideas fit: dark
+    matte products read dull under flat studio light, bright products do not
+    want heavy rim falloff, textured products reward macro work. Stable sort
+    by (penalty, original order) — same vision facts, same order, always.
+    """
+    facts = (vision or {}).get("facts") or {}
+    if not facts:
+        return ranked
+    brightness = str((facts.get("brightness") or {}).get("label") or "")
+    material = str((facts.get("material_guess") or {}).get("value") or "")
+    edge = str((facts.get("edge_density") or {}).get("label") or "")
+
+    def penalty(concept: dict) -> int:
+        attrs = concept.get("attributes", {})
+        p = 0
+        if brightness == "dark" and material == "matte":
+            if attrs.get("lighting") == "cool_studio":
+                p += 1
+            if attrs.get("grade") == "muted_pastel":
+                p += 1
+        if brightness == "bright" and attrs.get("lighting") == "dramatic_rim":
+            p += 1
+        if edge == "textured" and attrs.get("camera") == "close_macro":
+            p -= 1
+        return p
+
+    return sorted(ranked, key=lambda c: (penalty(c), ranked.index(c)))
+
+
 def generate_and_select(
     *,
     product_name: str,
@@ -324,16 +362,23 @@ def generate_and_select(
     n: int = 3,
     seed_extra: str = "",
     avoid_signatures: list[str] | None = None,
+    vision: dict | None = None,
 ) -> dict:
     """Full step 2+3 pipeline. Never raises (D-10): any failure degrades to
-    the offline slot engine. Returns the design_concepts state block."""
+    the offline slot engine. Returns the design_concepts state block.
+
+    ``vision`` (Phase D analyzer output) grounds generation: its digest rides
+    the live Gemini prompt, and offline the CV facts apply a deterministic
+    fit-bias before variant mapping.
+    """
     intel = intel or {}
+    vision_digest = str((vision or {}).get("vision_digest") or "")
     category = detect_category(product_name, product_description)
     seed = _stable_seed(product_name, category, seed_extra)
     concepts: list[dict] = []
     generator = "offline_seeded"
     try:
-        concepts = _gemini_concepts(product_name, intel, n) or []
+        concepts = _gemini_concepts(product_name, intel, n, vision_digest) or []
         if concepts:
             generator = "gemini"
     except Exception:
@@ -354,12 +399,14 @@ def generate_and_select(
             category=category,
             avoid_signatures=avoid_signatures,
         )
+        if ranked and vision and generator == "offline_seeded":
+            ranked = _apply_vision_bias(ranked, vision)
         selected = map_concepts_to_variants(ranked)
     except Exception:
         ranked, rejected = [], [{"c": c, "reject_reason": "filter failure"} for c in concepts]
         selected = {"A": None, "B": None}
 
-    return {
+    block = {
         "selected": selected,
         "ranked": ranked,
         "considered": [
@@ -369,3 +416,6 @@ def generate_and_select(
         "category": category,
         "generator": generator,
     }
+    if vision_digest:
+        block["vision_digest"] = vision_digest
+    return block

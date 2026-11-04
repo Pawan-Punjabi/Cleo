@@ -175,3 +175,67 @@ def complete_json(agent: str, prompt: str) -> Optional[dict]:
         _warn(agent, "json parse", exc)
         return None
     return parsed if isinstance(parsed, dict) else None
+
+
+def complete_json_vision(agent: str, prompt: str, image_path: str) -> Optional[dict]:
+    """Multimodal completion (image-in → JSON-out); ``None`` on any failure.
+
+    Design-reasoning loop (steps 1/6): the Product Vision Analyzer and Vision
+    Critic read the ACTUAL product photo / render. Mirrors the model-candidate
+    cascade + retry of ``stream_completion``, non-streaming (no deltas), and
+    never raises — callers degrade to the deterministic CV path.
+    """
+    if not image_path or not os.path.isfile(str(image_path)):
+        return None
+    try:
+        import google.generativeai as genai
+    except Exception as exc:
+        _warn(agent, "import", exc)
+        return None
+
+    configured = get_api_key()
+    if not configured:
+        return None
+
+    try:
+        from PIL import Image as _PILImage
+
+        image = _PILImage.open(image_path)
+    except Exception as exc:
+        _warn(agent, "image open", exc)
+        return None
+
+    genai.configure(api_key=configured)
+
+    last_error: Optional[BaseException] = None
+    for model_id in get_model_candidates():
+        for attempt in (0, 1):
+            try:
+                if attempt:
+                    time.sleep(_RETRY_BACKOFF_SECONDS)
+                model = genai.GenerativeModel(model_id)
+                response = model.generate_content([prompt, image])
+                text = getattr(response, "text", None) or ""
+                if not text.strip():
+                    last_error = RuntimeError("empty vision completion")
+                    continue
+                parsed = json.loads(_strip_json_fences(text))
+                return parsed if isinstance(parsed, dict) else None
+            except Exception as exc:
+                last_error = exc
+                err_str = str(exc).lower()
+                is_quota_or_not_found = (
+                    "429" in err_str
+                    or "resourceexhausted" in type(exc).__name__.lower()
+                    or "quota" in err_str
+                    or "404" in err_str
+                    or "not found" in err_str
+                )
+                if is_quota_or_not_found:
+                    _warn(agent, f"vision model {model_id} rate-limited/unavailable, cascading", exc)
+                    break
+                _warn(agent, f"vision {model_id} attempt {attempt + 1}", exc)
+
+    if last_error is not None:
+        logger.warning("Gemini vision terminally failed for %s; CV-only facts apply.", agent)
+    return None
