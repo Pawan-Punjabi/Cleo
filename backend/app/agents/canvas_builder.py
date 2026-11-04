@@ -10,6 +10,7 @@ from app.agents.design_loop.revise import run_critique_rounds
 from app.canva_engine.layout_adapter import adapt_layout_for_aspect_ratio
 from app.canva_engine.renderer import poster_to_base64
 from app.cv_tools.render_critique import critique_render
+from app.db.learning_store import record_concept_outcome
 from PIL import Image
 from app.llm.image_gen import generate_commercial_ad_ratios, generate_image_from_prompt
 from app.render.engine import PilRenderEngine
@@ -284,6 +285,20 @@ def run_canvas_builder_agent(state: AdEngineState) -> AdEngineState:
             # no new Flow calls for them (locked decision).
             variant_spec["image_prompt"] = final_prompt
             state["image_prompt"] = final_prompt
+
+    # Learning store (design-reasoning loop, step 8): append the selected
+    # concept's attribute combo + final critic score. Best-effort — a missing
+    # table or locked DB never fails a run (D-10, like the manifest).
+    if active_concept and isinstance(state.get("render_critique"), dict):
+        try:
+            record_concept_outcome(
+                category_slug=str((state.get("design_concepts") or {}).get("category") or "default"),
+                attributes=active_concept.get("attributes") or {},
+                score=float(state["render_critique"].get("score", 0) or 0),
+                run_id=run_id,
+            )
+        except Exception:
+            logger.warning("Learning store record skipped (best-effort).", exc_info=True)
 
     state["canvas_layouts"] = canvas_layouts
     state["rendered_images"] = rendered_images

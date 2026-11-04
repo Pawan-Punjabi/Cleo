@@ -263,4 +263,6 @@ def test_design_concepts_block_is_considered_note_ready():
     assert isinstance(block.get("considered"), list)
     for note in block["considered"]:
         assert "title" in note and "reason" in note
-    assert block.get("generator") == "offline_seeded"
+    # The advisory learning store may or may not hold high-scoring combos for
+    # this category (other suites record them) — both are valid offline decks.
+    assert block.get("generator") in ("offline_seeded", "offline_seeded+learned")

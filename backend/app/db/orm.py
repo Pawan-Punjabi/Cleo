@@ -87,3 +87,25 @@ class ChatMessage(Base):
     text: Mapped[str] = mapped_column(Text)
     run_id: Mapped[Optional[str]] = mapped_column(String(24), default=None)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PromptLearning(Base):
+    """One learned concept outcome (design-reasoning loop, step 8).
+
+    Append-only log: after the Vision Critic scores the active render, the
+    selected concept's attribute combo + score land here. The concept stage
+    later reads the TOP-SCORING combos for a category and biases the seeded
+    generation toward them — advisory only (spec §4 step 8): a missing or
+    broken store never fails a run.
+    """
+
+    __tablename__ = "prompt_learnings"
+
+    id: Mapped[str] = mapped_column(String(24), primary_key=True)
+    category_slug: Mapped[str] = mapped_column(String(60), index=True)
+    # The concept attribute combo: {"scene": ..., "camera": ..., "lighting":
+    # ..., "mood": ..., "grade": ..., "zone": ...} as json text.
+    attributes_json: Mapped[str] = mapped_column(Text)
+    score: Mapped[float]
+    run_id: Mapped[Optional[str]] = mapped_column(String(24), default=None)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utcnow)

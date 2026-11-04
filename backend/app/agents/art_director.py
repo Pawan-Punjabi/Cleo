@@ -13,6 +13,7 @@ from app.agents.design_loop import compose as design_compose
 from app.agents.design_loop import concepts as design_concepts
 from app.agents.design_loop.lint import lint_prompt
 from app.cv_tools.vision_facts import analyze_product_image
+from app.db.learning_store import top_attribute_combos
 from app.llm.gemini import complete_json, is_live, stream_completion
 
 # ---------------------------------------------------------------------------
@@ -610,6 +611,14 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
     concept_block: dict | None = None
     if is_full_poster:
         try:
+            # Advisory learning bias (step 8): top-scoring combos for this
+            # category; a missing/broken store yields [] and biases nothing.
+            try:
+                learned_combos = top_attribute_combos(
+                    design_concepts.detect_category(prod_name, state.get("product_description", ""))
+                )
+            except Exception:
+                learned_combos = []
             concept_block = design_concepts.generate_and_select(
                 product_name=prod_name,
                 product_description=state.get("product_description", ""),
@@ -617,6 +626,7 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
                 palette_data=palette,
                 seed_extra=f"{offer_obj}|{resolved_arch}",
                 vision=product_vision,
+                learned_combos=learned_combos or None,
             )
             state["design_concepts"] = concept_block
         except Exception:

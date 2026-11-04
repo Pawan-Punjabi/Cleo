@@ -321,6 +321,48 @@ def map_concepts_to_variants(ranked: list[dict]) -> dict:
     return {"A": best, "B": most_divergent}
 
 
+def _concept_from_combo(combo: dict, product_name: str, index: int = 0) -> dict | None:
+    """Validate a learned attribute combo against the family decks.
+
+    Advisory (step 8): only a combo whose keys ALL match known families
+    becomes a learned concept; anything else is ignored. Deterministic.
+    """
+    combo = combo or {}
+    decks = {
+        "scene": SCENE_FAMILIES,
+        "camera": CAMERA_FAMILIES,
+        "lighting": LIGHTING_FAMILIES,
+        "mood": MOOD_FAMILIES,
+        "grade": GRADE_FAMILIES,
+        "zone": ZONE_FAMILIES,
+    }
+    try:
+        attributes: dict[str, str] = {}
+        phrases: dict[str, str] = {}
+        for slot, deck in decks.items():
+            key = str(combo.get(slot) or "").strip()
+            matches = [entry for entry in deck if entry[0] == key]
+            if not matches:
+                return None
+            attributes[slot] = key
+            phrases[slot] = matches[0][1]
+    except Exception:
+        return None
+
+    title = f"Learned {attributes['mood'].replace('_', ' ')} {attributes['scene'].replace('_', ' ')}"
+    return {
+        "concept_id": f"concept_learned_{index}",
+        "title": title,
+        "scene": f"{product_name} {phrases['scene']}",
+        "camera": phrases["camera"],
+        "lighting": phrases["lighting"],
+        "color_grade": phrases["grade"],
+        "mood": phrases["mood"],
+        "negative_space_zone": attributes["zone"],
+        "attributes": attributes,
+    }
+
+
 def _apply_vision_bias(ranked: list[dict], vision: dict) -> list[dict]:
     """Deterministic offline fit-bias from the CV facts (step 1 → step 3).
 
@@ -363,13 +405,16 @@ def generate_and_select(
     seed_extra: str = "",
     avoid_signatures: list[str] | None = None,
     vision: dict | None = None,
+    learned_combos: list[dict] | None = None,
 ) -> dict:
     """Full step 2+3 pipeline. Never raises (D-10): any failure degrades to
     the offline slot engine. Returns the design_concepts state block.
 
     ``vision`` (Phase D analyzer output) grounds generation: its digest rides
     the live Gemini prompt, and offline the CV facts apply a deterministic
-    fit-bias before variant mapping.
+    fit-bias before variant mapping. ``learned_combos`` (Phase F learning
+    store, advisory) seed one top-scoring attribute combo into the offline
+    deck; invalid combos are ignored.
     """
     intel = intel or {}
     vision_digest = str((vision or {}).get("vision_digest") or "")
@@ -391,6 +436,22 @@ def generate_and_select(
         concepts = list(merged.values())[:n] if concepts else offline
         if concepts:
             generator = generator if generator == "gemini" else "offline_seeded"
+
+    # Advisory learning bias (step 8): a top-scoring learned combo replaces
+    # the last offline slot — only when the whole combo validates. Best-effort
+    # and deterministic; any problem keeps the plain seeded deck.
+    if generator == "offline_seeded" and learned_combos:
+        try:
+            for i, combo in enumerate(learned_combos):
+                learned = _concept_from_combo(combo, product_name, index=i)
+                if learned is not None and all(
+                    c.get("concept_id") != learned["concept_id"] for c in concepts
+                ):
+                    concepts = concepts[:-1] + [learned]
+                    generator = "offline_seeded+learned"
+                    break
+        except Exception:
+            pass
 
     try:
         ranked, rejected = filter_concepts(
