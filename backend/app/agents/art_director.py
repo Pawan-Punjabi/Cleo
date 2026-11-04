@@ -8,6 +8,8 @@ logger = logging.getLogger(__name__)
 
 from app.agents.state import AdEngineState, NEUTRAL_OVERRIDES
 from app.agents.badge_engine import apply_badge_engine
+from app.agents.design_loop import compose as design_compose
+from app.agents.design_loop import concepts as design_concepts
 from app.agents.design_loop.lint import lint_prompt
 from app.llm.gemini import complete_json, is_live, stream_completion
 
@@ -420,61 +422,14 @@ def _craft_commercial_image_prompt(
 # Prompt Composer text block (spec amendment v1.1: Flow is the sole text author)
 # ---------------------------------------------------------------------------
 
-def _text_safe_zone_from_layout(copy_layout: str) -> str:
-    """Map the sidebar copy-layout choice to the plain-language text-safe zone."""
-    zone_map = {
-        "top_header": "the upper area",
-        "bottom_banner": "the lower third",
-        "split_side": "one side margin",
-        "centered_hero": "the border areas around the centered product",
-        "open_minimal": "the wide outer border areas",
-    }
-    return zone_map.get(
-        (copy_layout or "").strip().lower(),
-        "the upper area",
-    )
-
-
-def _append_poster_text_block(
-    base_prompt: str,
-    *,
-    headline: str = "",
-    cta_text: str = "",
-    discount_tag: str = "",
-    copy_layout: str = "",
-) -> str:
-    """Append the single-author typography block to a Flow scene prompt.
-
-    Google Flow bakes all text (amendment v1.1). This block states exactly
-    which words belong on the poster and where they sit — Flow renders them;
-    the code layer never draws text on top.
-    """
-    zone = _text_safe_zone_from_layout(copy_layout)
-    headline_clean = str(headline or "").strip()
-    claim_clean = str(discount_tag or "").strip()
-    cta_clean = str(cta_text or "").strip()
-
-    parts: list[str] = []
-    if headline_clean:
-        parts.append(f'bold display headline "{headline_clean}"')
-    if claim_clean:
-        parts.append(f'a promotional badge claim reading "{claim_clean}"')
-    if cta_clean:
-        parts.append(f'a call-to-action button "{cta_clean}"')
-
-    if parts:
-        block = (
-            "Render the integrated poster typography exactly: "
-            + ", ".join(parts)
-            + f", typeset in {zone} of the poster, with the surrounding staging "
-            "kept clear for the scene composition."
-        )
-    else:
-        block = (
-            f"Integrated poster typography is typeset in {zone} of the poster, "
-            "with the surrounding staging kept clear for the scene composition."
-        )
-    return f"{base_prompt}\n\n{block}"
+# The single-author typography block is owned by design_loop.compose; the
+# aliases keep the historical call sites in this module stable.
+from app.agents.design_loop.compose import (  # noqa: E402
+    append_poster_text_block as _append_poster_text_block,
+)
+from app.agents.design_loop.compose import (  # noqa: E402,F401
+    text_safe_zone_from_layout as _text_safe_zone_from_layout,
+)
 
 
 def run_art_director_agent(state: AdEngineState) -> AdEngineState:
@@ -614,58 +569,133 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
     is_google_flow = any(m in image_model for m in ["google/flow", "google-flow", "flow.google"])
     is_full_poster = is_google_flow or bool(has_ref_image and state.get("full_poster", True))
 
-    prompt_a = _craft_commercial_image_prompt(
-        prod_name,
-        state.get("product_description", ""),
-        intel,
-        resolved_arch,
-        variant_a_spec.get("headline", ""),
-        variant_a_spec.get("subtext", ""),
-        offer_obj=offer_obj,
-        custom_directives=custom_directives,
-        campaign_goal=campaign_goal,
-        audience=audience,
-        tone_of_voice=tone_of_voice,
-        is_full_poster=is_full_poster,
-        has_image_reference=has_ref_image,
-        poster_type=poster_type,
-        design_style=design_style,
-        color_theme=color_theme,
-        custom_hex=custom_hex,
-        copy_layout=copy_layout,
-        mood_tags=mood_tags,
-        aspect_ratio=aspect_ratio,
-        chat_history=state.get("chat_history"),
-        palette=palette,
-        cta_text=variant_a_spec.get("cta_text", ""),
-        discount_tag=variant_a_spec.get("discount_tag", ""),
-    )
-    prompt_b = _craft_commercial_image_prompt(
-        prod_name,
-        state.get("product_description", ""),
-        intel,
-        resolved_arch,
-        variant_b_spec.get("headline", ""),
-        variant_b_spec.get("subtext", ""),
-        offer_obj=offer_obj,
-        custom_directives=custom_directives,
-        campaign_goal=campaign_goal,
-        audience=audience,
-        tone_of_voice=tone_of_voice,
-        is_full_poster=is_full_poster,
-        has_image_reference=has_ref_image,
-        poster_type=poster_type,
-        design_style=design_style,
-        color_theme=color_theme,
-        custom_hex=custom_hex,
-        copy_layout=copy_layout,
-        mood_tags=mood_tags,
-        aspect_ratio=aspect_ratio,
-        chat_history=state.get("chat_history"),
-        palette=palette,
-        cta_text=variant_b_spec.get("cta_text", ""),
-        discount_tag=variant_b_spec.get("discount_tag", ""),
-    )
+    # --- Design-reasoning loop (steps 2-4) --------------------------------- #
+    # On the Flow full-poster path ONLY: concepts → filter → compose. The
+    # structured template stays as the D-10 offline floor (locked decision).
+    concept_block: dict | None = None
+    if is_full_poster:
+        try:
+            concept_block = design_concepts.generate_and_select(
+                product_name=prod_name,
+                product_description=state.get("product_description", ""),
+                intel=intel,
+                palette_data=palette,
+                seed_extra=f"{offer_obj}|{resolved_arch}",
+            )
+            state["design_concepts"] = concept_block
+        except Exception:
+            logger.warning("Concept pipeline failed; template floor stays.", exc_info=True)
+            concept_block = None
+
+    if concept_block and (concept_block.get("selected") or {}).get("A"):
+        selected = concept_block["selected"]
+        compose_kwargs = dict(
+            product_name=prod_name,
+            product_description=state.get("product_description", ""),
+            aspect_ratio=aspect_ratio,
+            has_reference_image=has_ref_image,
+            custom_directives=custom_directives,
+        )
+        prompt_a = design_compose.compose_scene_prompt(
+            selected["A"],
+            headline=variant_a_spec.get("headline", ""),
+            subtext=variant_a_spec.get("subtext", ""),
+            cta_text=variant_a_spec.get("cta_text", ""),
+            discount_tag=variant_a_spec.get("discount_tag", ""),
+            **compose_kwargs,
+        )
+        if selected.get("B"):
+            # B is the most divergent concept — never a reskin of A.
+            prompt_b = design_compose.compose_scene_prompt(
+                selected["B"],
+                headline=variant_b_spec.get("headline", ""),
+                subtext=variant_b_spec.get("subtext", ""),
+                cta_text=variant_b_spec.get("cta_text", ""),
+                discount_tag=variant_b_spec.get("discount_tag", ""),
+                **compose_kwargs,
+            )
+        else:
+            # Only one concept survived filtering: B falls back to its own
+            # template-floor prompt so the two variants keep distinct looks.
+            prompt_b = _craft_commercial_image_prompt(
+                prod_name,
+                state.get("product_description", ""),
+                intel,
+                resolved_arch,
+                variant_b_spec.get("headline", ""),
+                variant_b_spec.get("subtext", ""),
+                offer_obj=offer_obj,
+                custom_directives=custom_directives,
+                campaign_goal=campaign_goal,
+                audience=audience,
+                tone_of_voice=tone_of_voice,
+                is_full_poster=is_full_poster,
+                has_image_reference=has_ref_image,
+                poster_type=poster_type,
+                design_style=design_style,
+                color_theme=color_theme,
+                custom_hex=custom_hex,
+                copy_layout=copy_layout,
+                mood_tags=mood_tags,
+                aspect_ratio=aspect_ratio,
+                chat_history=state.get("chat_history"),
+                palette=palette,
+                cta_text=variant_b_spec.get("cta_text", ""),
+                discount_tag=variant_b_spec.get("discount_tag", ""),
+            )
+    else:
+        prompt_a = _craft_commercial_image_prompt(
+            prod_name,
+            state.get("product_description", ""),
+            intel,
+            resolved_arch,
+            variant_a_spec.get("headline", ""),
+            variant_a_spec.get("subtext", ""),
+            offer_obj=offer_obj,
+            custom_directives=custom_directives,
+            campaign_goal=campaign_goal,
+            audience=audience,
+            tone_of_voice=tone_of_voice,
+            is_full_poster=is_full_poster,
+            has_image_reference=has_ref_image,
+            poster_type=poster_type,
+            design_style=design_style,
+            color_theme=color_theme,
+            custom_hex=custom_hex,
+            copy_layout=copy_layout,
+            mood_tags=mood_tags,
+            aspect_ratio=aspect_ratio,
+            chat_history=state.get("chat_history"),
+            palette=palette,
+            cta_text=variant_a_spec.get("cta_text", ""),
+            discount_tag=variant_a_spec.get("discount_tag", ""),
+        )
+        prompt_b = _craft_commercial_image_prompt(
+            prod_name,
+            state.get("product_description", ""),
+            intel,
+            resolved_arch,
+            variant_b_spec.get("headline", ""),
+            variant_b_spec.get("subtext", ""),
+            offer_obj=offer_obj,
+            custom_directives=custom_directives,
+            campaign_goal=campaign_goal,
+            audience=audience,
+            tone_of_voice=tone_of_voice,
+            is_full_poster=is_full_poster,
+            has_image_reference=has_ref_image,
+            poster_type=poster_type,
+            design_style=design_style,
+            color_theme=color_theme,
+            custom_hex=custom_hex,
+            copy_layout=copy_layout,
+            mood_tags=mood_tags,
+            aspect_ratio=aspect_ratio,
+            chat_history=state.get("chat_history"),
+            palette=palette,
+            cta_text=variant_b_spec.get("cta_text", ""),
+            discount_tag=variant_b_spec.get("discount_tag", ""),
+        )
 
     # Prompt Linter (design-reasoning loop, step 5): the linted prompt is the
     # only prompt Flow sees. Filler is stripped; the text block is validated

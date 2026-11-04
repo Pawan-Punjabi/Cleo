@@ -119,3 +119,8 @@ class AdEngineState(TypedDict):
     user_message: Optional[str]             # the raw chat turn text
     planner_intent: Optional[str]           # plan_propose|amend|execute|chit
     planner_messages: Optional[list[str]]   # planner chat bubbles this turn
+
+    # Design-reasoning prompt loop (spec design-reasoning-prompt-loop §4).
+    # Additive; absent → steps 2-4 no-op and the template floor stays.
+    design_concepts: Optional[dict[str, Any]]   # selected/ranked/considered
+    product_vision: Optional[dict[str, Any]]    # Phase D analyzer output

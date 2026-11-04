@@ -48,7 +48,33 @@ def _reply_art_director(state_out: dict[str, Any]) -> str:
     if not variants:
         return "@canvas_builder Copy and design direction written — two full angle variants are ready for layout synthesis."
     head = f' Active headline: "{headline}".' if headline else ""
-    return f"@canvas_builder {n} campaign angle(s) drafted, {active} leading.{head} Backdrop prompt and typography ready for render."
+
+    # Design-reasoning loop (steps 2+3): the selected concepts and the ones
+    # the diversity/fit filter rejected, surfaced as chat "considered" notes.
+    concepts = state_out.get("design_concepts") or {}
+    selected = concepts.get("selected") or {}
+    a_title = _fmt((selected.get("A") or {}).get("title"))
+    b_title = _fmt((selected.get("B") or {}).get("title"))
+    direction = ""
+    if a_title:
+        direction = f' Concept directions: "{a_title}" (A)'
+        if b_title:
+            direction += f' vs "{b_title}" (B)'
+        direction += "."
+    considered = concepts.get("considered") or []
+    considered_note = ""
+    if considered:
+        items = []
+        for c in considered[:2]:
+            title = _fmt(c.get("title"))
+            reason = _fmt(c.get("reason"))
+            items.append(f"{title} — {reason}" if title else reason)
+        considered_note = " Also considered: " + " | ".join(items) + "."
+
+    return (
+        f"@canvas_builder {n} campaign angle(s) drafted, {active} leading.{head}"
+        f"{direction}{considered_note} Backdrop prompt and typography ready for render."
+    )
 
 
 def _reply_canvas_builder(state_out: dict[str, Any]) -> str:
@@ -130,6 +156,7 @@ def _context_brief(agent: str, state_out: dict[str, Any]) -> str:
             "active_variant": state_out.get("active_variant"),
             "headline": (state_out.get("variant_a_spec") or {}).get("headline"),
             "angles": list((state_out.get("variants") or {}).keys()),
+            "design_concepts": state_out.get("design_concepts"),
         },
         "canvas_builder": {
             "rendered_ratios": list((state_out.get("rendered_image_urls") or {}).keys()),
