@@ -6,22 +6,33 @@ Identity contract for every phase: `python -m pytest tests -q --no-header` gates
 cmd.exe rules: single-token pytest filters; `git commit -F` message files.
 
 ## Phase A — Step 0 audit + restore/supersede (GATE: 0 failed)
+
+Decision axis (amended v1.1): **copy-as-data vs copy-as-drawing.** Flow bakes
+all typography, so variant specs still need headline/CTA/discount-tag *strings*
+(data — restore), while every feature that only existed to *draw* them
+(layout-override actuator, badge drawing, CTA clamping for the renderer) is
+deleted along with the PIL/HTML text layer (supersede/delete).
+
 1. Run the 13 failing tests; write the decision table into
    `docs/superpowers/plans/2026-11-04-step0-restore-vs-supersede.md`:
-   per removed art_director feature → restore | supersede | re-pin, with the
-   reason (Canvas text layer dependency vs concept-pipeline supersedes).
-2. Implement the table (likely: restore six-angle matrix + variant dict +
-   layout actuator + badge/CTA hooks under the rewritten node; supersede
-   template-variation strings the concept pipeline replaces).
+   per removed art_director feature → restore-as-data | delete-with-text-layer
+   | re-pin, with the reason.
+2. Implement the table.
 3. Frontend/README untouched. Commit: `step0: restore-vs-supersede audit`.
 
-## Phase B — Text-free Flow path + Linter (steps 5+1, smallest gain first)
-1. `agents/design_loop/lint.py`: banned-filler/contradiction/length/text
-   assertions + `strip_text_instructions()`; pure rules, no LLM.
-2. In art_director, the Flow full-poster branch: drop typography requests,
-   append negative-space plain-language sentence; keep template for offline.
-3. Tests: linter unit table + `test_master_prompt` re-pins (user decision).
-   Commit: `lint: text-free flow prompts + prompt linter`.
+## Phase B — Single-author typography + Linter (steps 5+1, smallest gain first)
+1. Canvas stage: render ONLY AI posters — no backdrop → warn + empty
+   `rendered_image_urls` (no code-drawn text, ever). Remove the
+   text-drawing machinery per the Phase A table (templates/actuator die with
+   it; `canvas_layouts` shrink to backdrop metadata).
+2. `agents/design_loop/lint.py`: banned filler, contradictions, length cap,
+   text-block validation vs variant spec; pure rules, no LLM.
+3. Composer ground: art_director's Flow branch keeps a coherent text block +
+   named text-safe zone; template floor prompts remain for prompt-content
+   tests only where still meaningful.
+4. Tests: linter unit table + re-pinned prompt tests (user decision);
+   offline = empty renders, no crash.
+   Commit: `typography: flow-only text author + prompt linter`.
 
 ## Phase C — Concept Generator + Filter (steps 2+3)
 1. `agents/design_loop/concepts.py`: 3 concepts (live Gemini JSON; seeded
