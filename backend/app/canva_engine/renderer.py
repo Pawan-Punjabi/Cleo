@@ -1,10 +1,22 @@
 import io
 import base64
+import logging
+import os
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
-from app.cv_tools.typography_engine import draw_block
+from app.cv_tools.wcag_contrast import calculate_contrast_ratio, suggested_foreground
+
+logger = logging.getLogger(__name__)
+
+# Spec amendment v1.1 (2026-11-04): Google Flow is the sole typography author.
+# These layout element types are reserved text-zone PLAN data only — the
+# renderer never draws them. Scene-only renders: gradient/backdrop, spotlight,
+# podium, product, logo.
+TEXT_ELEMENT_TYPES = frozenset(
+    {"kicker", "headline", "subtext", "badge", "cta", "disclaimer", "behind_headline"}
+)
 
 def hex_to_rgb(hex_str: str) -> tuple[int, int, int]:
     hex_str = hex_str.lstrip('#')
@@ -27,20 +39,6 @@ def draw_linear_gradient(draw_img: Image.Image, color_start_hex: str, color_end_
         
     grad_img = Image.fromarray(gradient, mode="RGB").convert("RGBA")
     draw_img.paste(grad_img, (0, 0))
-
-import os
-
-from app.cv_tools.typography_engine import FONT_DIR, draw_block
-from app.cv_tools.wcag_contrast import calculate_contrast_ratio, suggested_foreground
-
-_BADGE_FONT = os.path.join(FONT_DIR, "PlusJakartaSans.ttf")
-
-
-def _badge_font(size: int):
-    try:
-        return ImageFont.truetype(_BADGE_FONT, max(10, int(size)))
-    except Exception:
-        return ImageFont.load_default(size=max(10, int(size)))
 
 
 def _mean_rgb(img: Image.Image) -> tuple[int, int, int]:
@@ -209,13 +207,17 @@ def render_poster_image(
         prod_img = deduped[0] if deduped else None
         secondary_imgs = deduped[1:] if len(deduped) > 1 else []
 
-    # If rendering over a background image, draw subtle ambient text scrim to ensure 100% WCAG contrast
-    if bg_img is not None:
-        _draw_ambient_text_scrim(poster, layout)
-        draw = ImageDraw.Draw(poster)
+    # Typography single-author (spec amendment v1.1): text elements in the
+    # layout are reserved text-zone plan data; the renderer draws the scene
+    # only — no code-generated text, badges, or buttons, ever.
+    all_elements = layout.get("elements", [])
+    scene_elements = [el for el in all_elements if el.get("type") not in TEXT_ELEMENT_TYPES]
+    skipped_text = len(all_elements) - len(scene_elements)
+    if skipped_text:
+        logger.debug("Scene-only render: skipped %d text element(s)", skipped_text)
 
     # Render Layout Elements
-    for el in layout.get("elements", []):
+    for el in scene_elements:
         el_type = el.get("type")
         # Staging elements (spotlight) don't carry x/y/w/h — use safe defaults.
         x = el.get("x", 0)
@@ -229,11 +231,6 @@ def render_poster_image(
         if el_type == "spotlight":
             if bg_img is None:
                 _draw_spotlight(poster, el)
-                draw = ImageDraw.Draw(poster)
-
-        elif el_type == "behind_headline":
-            if bg_img is None:
-                _draw_behind_headline(poster, el, canvas_w, canvas_h)
                 draw = ImageDraw.Draw(poster)
 
         elif el_type == "podium":
@@ -315,105 +312,6 @@ def render_poster_image(
                 if bg_img is None:
                     draw.rectangle([x, y, x + w, y + h], fill=(255, 255, 255, 30), outline=(255, 255, 255, 100), width=2)
                     draw.text((x + 20, y + h // 2), "[Product Image]", fill=(255, 255, 255, 200))
-                
-        elif el_type == "kicker":
-            # REQ: Eyebrow / Kicker text (uppercase, tracked, bold brand / product label)
-            draw_block(
-                draw, el,
-                family=el.get("font_family", "plus_jakarta_sans"),
-                weight=700,
-                line_height=1.1,
-                color=el.get("color", "#38bdf8"),
-                shadow=bool(bg_img is not None),
-            )
-
-        elif el_type == "headline":
-            # REQ-4.2: greedy word-wrap + dynamic 2pt relaxation via the
-            # typographic engine (bundled Google Fonts). The element's color
-            # already carries any `enforce_text_color_hex` actuator override.
-            draw_block(
-                draw, el,
-                family=el.get("font_family", "plus_jakarta_sans"),
-                weight=800,
-                line_height=1.15,
-                color=el.get("color", "#ffffff"),
-                shadow=bool(bg_img is not None),
-            )
-
-        elif el_type == "subtext":
-            draw_block(
-                draw, el,
-                family=el.get("font_family", "plus_jakarta_sans"),
-                weight=500,
-                line_height=1.25,
-                color=el.get("color", "#38bdf8"),
-                shadow=bool(bg_img is not None),
-            )
-
-        elif el_type == "badge":
-            bg_col = el.get("bg_color", "#ef4444")
-            txt_col = el.get("color", "#ffffff")
-            text = str(el.get("text", "")).strip().upper()
-            pill_radius = min(h // 2, 24)
-            # Soft shadow
-            draw.rounded_rectangle([x + 2, y + 3, x + w + 2, y + h + 3], radius=pill_radius, fill=(0, 0, 0, 70))
-            # Pill surface
-            draw.rounded_rectangle([x, y, x + w, y + h], radius=pill_radius, fill=bg_col)
-            draw.rounded_rectangle([x, y, x + w, y + h], radius=pill_radius, outline=(255, 255, 255, 85), width=1)
-            
-            font_size = max(10, int(h * 0.44))
-            font = _badge_font(font_size)
-            if text:
-                bb = draw.textbbox((0, 0), text, font=font)
-                while (bb[2] - bb[0] > w - 16 or bb[3] - bb[1] > h - 4) and font_size > 8:
-                    font_size -= 1
-                    font = _badge_font(font_size)
-                    bb = draw.textbbox((0, 0), text, font=font)
-                text_w, text_h = bb[2] - bb[0], bb[3] - bb[1]
-                draw.text(
-                    (x + max(4, (w - text_w) // 2), y + max(2, (h - text_h) // 2) - 1),
-                    text, fill=txt_col, font=font,
-                )
-
-        elif el_type == "cta":
-            bg_col = el.get("bg_color", "#38bdf8")
-            txt_col = el.get("color", "#0f172a")
-            text = str(el.get("text", "")).strip()
-            if text and not any(text.endswith(s) for s in ["→", ">", "»"]):
-                text = f"{text} →"
-            btn_radius = min(h // 2, 26)
-            # Soft shadow
-            draw.rounded_rectangle([x + 2, y + 4, x + w + 2, y + h + 4], radius=btn_radius, fill=(0, 0, 0, 80))
-            # Button surface
-            draw.rounded_rectangle([x, y, x + w, y + h], radius=btn_radius, fill=bg_col)
-            draw.rounded_rectangle([x, y, x + w, y + h], radius=btn_radius, outline=(255, 255, 255, 110), width=1)
-            
-            font_size = max(11, int(h * 0.44))
-            font = _badge_font(font_size)
-            if text:
-                bb = draw.textbbox((0, 0), text, font=font)
-                while (bb[2] - bb[0] > w - 16 or bb[3] - bb[1] > h - 4) and font_size > 9:
-                    font_size -= 1
-                    font = _badge_font(font_size)
-                    bb = draw.textbbox((0, 0), text, font=font)
-                text_w, text_h = bb[2] - bb[0], bb[3] - bb[1]
-                draw.text(
-                    (x + max(4, (w - text_w) // 2), y + max(2, (h - text_h) // 2) - 1),
-                    text, fill=txt_col, font=font,
-                )
-
-        elif el_type == "disclaimer":
-            text = el.get("text", "")
-            color = el.get("color", "#94a3b8")
-            draw_block(
-                draw, el,
-                family=el.get("font_family", "plus_jakarta_sans"),
-                weight=400,
-                line_height=1.1,
-                color=color,
-                min_size=8,
-                shadow=bool(bg_img is not None),
-            )
 
         elif el_type == "logo":
             # REQ-9.2 watermark: geometry comes from the layout element; the
@@ -422,48 +320,6 @@ def render_poster_image(
             _draw_logo(poster, el, logo_path)
 
     return poster
-
-
-def _draw_ambient_text_scrim(poster: Image.Image, layout: dict) -> None:
-    """Renders a soft, elegant gradient vignette/scrim behind the text zone
-    when a photorealistic background image is present, ensuring crystal-clear WCAG contrast."""
-    w, h = poster.size
-    copy_layout = str(layout.get("copy_layout", "")).lower()
-    
-    scrim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    sdraw = ImageDraw.Draw(scrim)
-    
-    if copy_layout == "bottom_banner":
-        # Darkening scrim in the bottom portion
-        start_y = int(h * 0.50)
-        scrim_h = h - start_y
-        for y in range(scrim_h):
-            ratio = y / max(1, scrim_h - 1)
-            alpha = int(170 * (ratio ** 1.3))
-            sdraw.line([(0, start_y + y), (w, start_y + y)], fill=(10, 15, 29, alpha))
-    elif copy_layout == "split_side":
-        # Darkening scrim across side margin
-        scrim_w = int(w * 0.50)
-        for x in range(scrim_w):
-            ratio = 1.0 - (x / max(1, scrim_w - 1))
-            alpha = int(160 * (ratio ** 1.2))
-            sdraw.line([(x, 0), (x, h)], fill=(10, 15, 29, alpha))
-    else:
-        # Default / top_header / centered_hero: soft top header scrim + subtle footer vignette
-        top_h = int(h * 0.44)
-        for y in range(top_h):
-            ratio = 1.0 - (y / max(1, top_h - 1))
-            alpha = int(150 * (ratio ** 1.4))
-            sdraw.line([(0, y), (w, y)], fill=(10, 15, 29, alpha))
-            
-        bot_h = int(h * 0.22)
-        bot_start = h - bot_h
-        for y in range(bot_h):
-            ratio = y / max(1, bot_h - 1)
-            alpha = int(140 * (ratio ** 1.3))
-            sdraw.line([(0, bot_start + y), (w, bot_start + y)], fill=(10, 15, 29, alpha))
-
-    poster.alpha_composite(scrim)
 
 
 def _draw_spotlight(poster: Image.Image, el: dict) -> None:
@@ -497,83 +353,6 @@ def _draw_spotlight(poster: Image.Image, el: dict) -> None:
 
     # Soften the whole layer for smooth gradation.
     layer = layer.filter(ImageFilter.GaussianBlur(radius=22))
-    poster.alpha_composite(layer)
-
-
-def _draw_behind_headline(
-    poster: Image.Image,
-    el: dict,
-    canvas_w: int,
-    canvas_h: int,
-) -> None:
-    """Render a giant display word on a transparent layer BELOW the product.
-
-    The word is drawn at the requested font_size, auto-fitted if it would
-    overflow the bounding box, then composited at ``el["opacity"]`` so the
-    gradient background and spotlight still show through. A subtle outline
-    (drawn twice at ±2 px offsets) adds premium depth.
-    """
-    text     = str(el.get("text", "")).strip().upper()
-    if not text:
-        return
-
-    color_hex = el.get("color", "#38bdf8")
-    raw_op = float(el.get("opacity", 0.06))
-    opacity = max(0.02, min(0.08, raw_op))
-    box_x     = int(el.get("x", 0))
-    box_y     = int(el.get("y", 0))
-    box_w     = int(el.get("w", canvas_w))
-    box_h     = int(el.get("h", canvas_h))
-    hint_size = int(el.get("font_size", int(canvas_h * 0.38)))
-
-    rgb   = hex_to_rgb(color_hex)
-    alpha = int(opacity * 255)
-
-    # Load font: try every built-in family from largest to smallest until
-    # one loads at hint_size, then auto-shrink to fit the bounding box.
-    font: ImageFont.FreeTypeFont | ImageFont.ImageFont | None = None
-    font_candidates = [
-        os.path.join(FONT_DIR, "PlusJakartaSans.ttf"),
-        os.path.join(FONT_DIR, "PlayfairDisplay.ttf"),
-        os.path.join(FONT_DIR, "Outfit.ttf"),
-        os.path.join(FONT_DIR, "JetBrainsMono.ttf"),
-    ]
-    for fpath in font_candidates:
-        if os.path.isfile(fpath):
-            try:
-                font = ImageFont.truetype(fpath, hint_size)
-                break
-            except Exception:
-                continue
-    if font is None:
-        font = ImageFont.load_default(size=hint_size)
-
-    # Auto-shrink until the text fits inside the bounding box.
-    probe = Image.new("RGB", (1, 1))
-    probe_draw = ImageDraw.Draw(probe)
-    current_size = hint_size
-    while current_size > 20:
-        bb = probe_draw.textbbox((0, 0), text, font=font)
-        tw, th = bb[2] - bb[0], bb[3] - bb[1]
-        if tw <= box_w and th <= box_h:
-            break
-        current_size -= 8
-        try:
-            font = ImageFont.truetype(font_candidates[0], current_size)
-        except Exception:
-            font = ImageFont.load_default(size=max(20, current_size))
-
-    # Final measure.
-    bb = probe_draw.textbbox((0, 0), text, font=font)
-    tw, th = bb[2] - bb[0], bb[3] - bb[1]
-    tx = box_x + max(0, (box_w - tw) // 2)
-    ty = box_y + max(0, (box_h - th) // 2)
-
-    # Draw onto a full-canvas RGBA layer with subtle luxury alpha.
-    layer = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
-    ldraw = ImageDraw.Draw(layer)
-    ldraw.text((tx, ty), text, fill=rgb + (alpha,), font=font)
-
     poster.alpha_composite(layer)
 
 

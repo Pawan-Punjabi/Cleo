@@ -8,6 +8,7 @@ logger = logging.getLogger(__name__)
 
 from app.agents.state import AdEngineState, NEUTRAL_OVERRIDES
 from app.agents.badge_engine import apply_badge_engine
+from app.agents.design_loop.lint import lint_prompt
 from app.llm.gemini import complete_json, is_live, stream_completion
 
 # ---------------------------------------------------------------------------
@@ -350,6 +351,8 @@ def _craft_commercial_image_prompt(
     aspect_ratio: str = "",
     chat_history: list[dict[str, str]] | None = None,
     palette: dict | None = None,
+    cta_text: str = "",
+    discount_tag: str = "",
     **kwargs,
 ) -> str:
     """Delegates to compile_prompt_from_sidebar_inputs using the active sidebar parameters."""
@@ -375,6 +378,7 @@ def _craft_commercial_image_prompt(
     )
 
     # If chat history is provided and live LLM is configured, dynamically refine prompt
+    final_prompt = base_prompt
     if chat_history and len(chat_history) > 0 and is_live():
         chat_context = "\n".join([f"{msg['role'].capitalize()}: {msg['content']}" for msg in chat_history])
         sys_prompt = (
@@ -389,16 +393,89 @@ def _craft_commercial_image_prompt(
         try:
             refined = stream_completion("art_director", sys_prompt)
             if refined and refined.strip():
-                return refined.strip()
+                final_prompt = refined.strip()
         except Exception as e:
             logger.warning("Failed to refine image prompt with chat history: %s", e)
 
-    return base_prompt
+    # Spec amendment v1.1 (2026-11-04): Google Flow bakes ALL typography — it
+    # is the single text author. On the full-poster path the composer keeps a
+    # coherent text block (headline / badge claim / CTA from the variant spec)
+    # plus the named text-safe zone, stated in plain language.
+    if is_full_poster:
+        final_prompt = _append_poster_text_block(
+            final_prompt,
+            headline=headline,
+            cta_text=cta_text,
+            discount_tag=discount_tag,
+            copy_layout=copy_layout,
+        )
+    return final_prompt
 
 
 # ---------------------------------------------------------------------------
 # Core Agent 2: Visual Art Director Agent
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Prompt Composer text block (spec amendment v1.1: Flow is the sole text author)
+# ---------------------------------------------------------------------------
+
+def _text_safe_zone_from_layout(copy_layout: str) -> str:
+    """Map the sidebar copy-layout choice to the plain-language text-safe zone."""
+    zone_map = {
+        "top_header": "the upper area",
+        "bottom_banner": "the lower third",
+        "split_side": "one side margin",
+        "centered_hero": "the border areas around the centered product",
+        "open_minimal": "the wide outer border areas",
+    }
+    return zone_map.get(
+        (copy_layout or "").strip().lower(),
+        "the upper area",
+    )
+
+
+def _append_poster_text_block(
+    base_prompt: str,
+    *,
+    headline: str = "",
+    cta_text: str = "",
+    discount_tag: str = "",
+    copy_layout: str = "",
+) -> str:
+    """Append the single-author typography block to a Flow scene prompt.
+
+    Google Flow bakes all text (amendment v1.1). This block states exactly
+    which words belong on the poster and where they sit — Flow renders them;
+    the code layer never draws text on top.
+    """
+    zone = _text_safe_zone_from_layout(copy_layout)
+    headline_clean = str(headline or "").strip()
+    claim_clean = str(discount_tag or "").strip()
+    cta_clean = str(cta_text or "").strip()
+
+    parts: list[str] = []
+    if headline_clean:
+        parts.append(f'bold display headline "{headline_clean}"')
+    if claim_clean:
+        parts.append(f'a promotional badge claim reading "{claim_clean}"')
+    if cta_clean:
+        parts.append(f'a call-to-action button "{cta_clean}"')
+
+    if parts:
+        block = (
+            "Render the integrated poster typography exactly: "
+            + ", ".join(parts)
+            + f", typeset in {zone} of the poster, with the surrounding staging "
+            "kept clear for the scene composition."
+        )
+    else:
+        block = (
+            f"Integrated poster typography is typeset in {zone} of the poster, "
+            "with the surrounding staging kept clear for the scene composition."
+        )
+    return f"{base_prompt}\n\n{block}"
+
 
 def run_art_director_agent(state: AdEngineState) -> AdEngineState:
     """Agent 2: Visual Art Director Agent.
@@ -560,6 +637,8 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
         aspect_ratio=aspect_ratio,
         chat_history=state.get("chat_history"),
         palette=palette,
+        cta_text=variant_a_spec.get("cta_text", ""),
+        discount_tag=variant_a_spec.get("discount_tag", ""),
     )
     prompt_b = _craft_commercial_image_prompt(
         prod_name,
@@ -584,13 +663,26 @@ def run_art_director_agent(state: AdEngineState) -> AdEngineState:
         aspect_ratio=aspect_ratio,
         chat_history=state.get("chat_history"),
         palette=palette,
+        cta_text=variant_b_spec.get("cta_text", ""),
+        discount_tag=variant_b_spec.get("discount_tag", ""),
     )
 
-    variant_a_spec["image_prompt"] = prompt_a
-    variant_b_spec["image_prompt"] = prompt_b
+    # Prompt Linter (design-reasoning loop, step 5): the linted prompt is the
+    # only prompt Flow sees. Filler is stripped; the text block is validated
+    # against the variant spec (Flow bakes the typography, amendment v1.1).
+    lint_a = lint_prompt(prompt_a, variant_a_spec)
+    lint_b = lint_prompt(prompt_b, variant_b_spec)
+    for label, result in (("A", lint_a), ("B", lint_b)):
+        if result.removed:
+            logger.info("Prompt lint (variant %s) removed: %s", label, ", ".join(result.removed))
+        for warning in result.warnings:
+            logger.warning("Prompt lint (variant %s): %s", label, warning)
+
+    variant_a_spec["image_prompt"] = lint_a.text
+    variant_b_spec["image_prompt"] = lint_b.text
 
     active_var = state.get("active_variant", "A")
-    state["image_prompt"] = prompt_a if active_var == "A" else prompt_b
+    state["image_prompt"] = lint_a.text if active_var == "A" else lint_b.text
     logger.info("Crafted commercial image prompt: %.90s...", state["image_prompt"])
 
     return state

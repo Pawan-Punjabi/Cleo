@@ -234,7 +234,10 @@ def test_chat_turn_never_reuses_a_seeded_first_iteration_prompt(client, renders_
     # the seed never short-circuits the synthesis
     assert "PREVIOUS_ITERATION_MARKER" not in fresh
     assert "stale inherited prompt" not in fresh
-    assert "ultra-high resolution" in fresh  # a complete crafted prompt
+    # Phase B (design-reasoning loop): the banned filler ("ultra-high
+    # resolution") is stripped by the Prompt Linter; the complete prompt is
+    # instead identified by its single-author typography block.
+    assert "integrated poster typography" in fresh
     # the chat ask is the refinement input: the message reaches the new prompt
     assert "go ahead" in fresh.lower()
 

@@ -5,20 +5,12 @@ import uuid
 logger = logging.getLogger(__name__)
 
 from app.agents.state import AdEngineState
+from app.agents.design_loop.lint import lint_prompt
 from app.canva_engine.layout_adapter import adapt_layout_for_aspect_ratio
 from app.canva_engine.renderer import poster_to_base64
 from PIL import Image
 from app.llm.image_gen import generate_commercial_ad_ratios, generate_image_from_prompt
-from app.render.decision import (
-    ARCHETYPE_CATEGORIES,
-    attach_design_plan,
-    build_design_plan,
-    normalize_archetype,
-    plan_to_design_knobs,
-)
-from app.render.engine import get_render_engine
-from app.render.template_binder import build_layout
-from app.render.templates import TemplateResolver, category_slug_map
+from app.render.engine import PilRenderEngine
 
 # backend/  (app/agents/canvas_builder.py -> agents -> app -> backend)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -72,46 +64,15 @@ def run_canvas_builder_agent(state: AdEngineState) -> AdEngineState:
     logo_path = (brand_kit or {}).get("logo_path")
 
     # EP-15: optional structured-input knobs. Empty/None reproduces today's
-    # layouts (no forced archetype, per-ratio/brand-kit disclaimer, logo pass
-    # exactly as before).
-    archetype_override = ARCHETYPE_CATEGORIES.get(
-        normalize_archetype(state.get("design_archetype"))
-    )
+    # layouts (per-ratio/brand-kit disclaimer, logo pass exactly as before).
     disclaimer_override = str(state.get("disclaimer_text") or "").strip() or None
     require_logo = bool(state.get("require_logo"))
-    # EP-17: optional staged scene; absent/unresolvable resolves to None and
-    # the plan (and render) stays byte-identical to today's.
-    scene = state.get("scene")
 
-    # Engine selection is a pure swap (ARCH §2.1). ``pil`` (the default) is
-    # byte-identical to the pre-seam renderer; ``html`` opts into templates.
-    engine = get_render_engine(state)
-    use_html = getattr(engine, "name", "pil") == "html"
-
-    resolver = None
-    if use_html:
-        resolver = TemplateResolver()
-        registry_slugs = set(resolver.list_slugs())
-        if not registry_slugs:
-            use_html = False
-        else:
-            # §8 design-decision layer: one persisted plan per variant (R6),
-            # built from the six-factor vector; ratio-specific knobs are
-            # re-derived per canvas below.
-            base_plan = build_design_plan(
-                variant_spec,
-                state.get("market_intelligence"),
-                ratio="1:1",
-                product_count=0,
-                product_bbox={},
-                variant_role=active_var,
-                brand_kit=brand_kit,
-                category_map=category_slug_map(),
-                registry_slugs=registry_slugs,
-                archetype_override=archetype_override,
-                scene=scene,
-            )
-            attach_design_plan(variant_spec, base_plan)
+    # Typography single-author (spec amendment v1.1): Google Flow bakes ALL
+    # text, so the canvas renders through the PIL scene engine only. The HTML
+    # template engine (a code-drawn text author) is retired from the pipeline;
+    # its modules stay parked under app/render for their standalone tests.
+    engine = PilRenderEngine()
 
     # Prompt Architect Image Gen: render via Image LLM if prompt is present
     ai_posters = state.get("ai_posters") or {}
@@ -152,6 +113,17 @@ def run_canvas_builder_agent(state: AdEngineState) -> AdEngineState:
 
     staging_archetype = state.get("staging_archetype") or state.get("design_archetype")
     if use_ai and prompt:
+        # Prompt Linter (design-reasoning loop, step 5): defensively lint again
+        # at the Flow boundary — direct `custom_prompt` runs bypass the Art
+        # Director, and the lint is idempotent. This output is the only prompt
+        # Google Flow sees.
+        lints_result = lint_prompt(prompt, variant_spec)
+        if lints_result.removed:
+            logger.info("Prompt lint at Flow boundary removed: %s", ", ".join(lints_result.removed))
+        for warning in lints_result.warnings:
+            logger.warning("Prompt lint at Flow boundary: %s", warning)
+        prompt = lints_result.text
+    if use_ai and prompt:
         ai_posters = generate_commercial_ad_ratios(
             prompt,
             aspect_ratios,
@@ -175,46 +147,13 @@ def run_canvas_builder_agent(state: AdEngineState) -> AdEngineState:
             )
 
     for ar in aspect_ratios:
-        template = None
-        design_knobs = None
-
-        if use_html:
-            plan = build_design_plan(
-                variant_spec,
-                state.get("market_intelligence"),
-                ratio=ar,
-                product_count=len(clean_img_paths),
-                product_bbox=prod_bbox,
-                variant_role=active_var,
-                brand_kit=brand_kit,
-                category_map=category_slug_map(),
-                registry_slugs=set(resolver.list_slugs()),
-                archetype_override=archetype_override,
-                scene=scene,
-            )
-            template = resolver.resolve(plan["template_slug"], ar)
-            if template is not None:
-                design_knobs = plan_to_design_knobs(plan)
-                # AC4: the staged scene is decorative — it rides the engine's
-                # injected-var channel but never enters ``canvas_layouts``.
-                layout_knobs = {
-                    k: v for k, v in design_knobs.items() if k != "scene"
-                }
-                layout = build_layout(
-                    template, ar, variant_spec, brand_kit, prod_bbox,
-                    design_knobs=layout_knobs,
-                    disclaimer_text=disclaimer_override,
-                    require_logo=require_logo,
-                )
-
-        if template is None:
-            # PIL path (default) and the html fallback share this layout, so a
-            # missing template degrades to today's exact geometry.
-            layout = adapt_layout_for_aspect_ratio(
-                variant_spec, ar, prod_bbox, brand_kit=brand_kit,
-                disclaimer_text=disclaimer_override,
-                require_logo=require_logo,
-            )
+        # Scene-only pipeline: the layout is plan data (including the reserved
+        # text zones); the PIL renderer never draws the text elements.
+        layout = adapt_layout_for_aspect_ratio(
+            variant_spec, ar, prod_bbox, brand_kit=brand_kit,
+            disclaimer_text=disclaimer_override,
+            require_logo=require_logo,
+        )
 
         canvas_layouts[ar] = layout
 
@@ -237,10 +176,9 @@ def run_canvas_builder_agent(state: AdEngineState) -> AdEngineState:
         render_clean_paths = [] if is_full_ai_poster else []
         poster = engine.render(
             layout,
-            template,
+            None,
             render_clean_paths,
             logo_path,
-            design_knobs=design_knobs,
             variant_spec=variant_spec,
         )
 
