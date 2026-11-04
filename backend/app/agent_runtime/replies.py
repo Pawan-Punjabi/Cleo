@@ -69,7 +69,11 @@ def _reply_art_director(state_out: dict[str, Any]) -> str:
             title = _fmt(c.get("title"))
             reason = _fmt(c.get("reason"))
             items.append(f"{title} — {reason}" if title else reason)
-        considered_note = " Also considered: " + " | ".join(items) + "."
+        considered_note = " Also considered: " + " | ".join(items)
+        remaining = len(considered) - len(items)
+        if remaining > 0:
+            considered_note += f" (and {remaining} more)"
+        considered_note += "."
 
     return (
         f"@canvas_builder {n} campaign angle(s) drafted, {active} leading.{head}"
@@ -82,7 +86,18 @@ def _reply_canvas_builder(state_out: dict[str, Any]) -> str:
     if not urls:
         return "@compliance_critic Layout synthesized and sent to renderer — images will drop momentarily for audit."
     ratios = ", ".join(urls.keys())
-    return f"@compliance_critic Rendered {len(urls)} poster(s) at {ratios} with mathematical grid anchoring. Passing to compliance audit."
+    # Design-reasoning loop (step 6): surface the active-aspect critique when
+    # the canvas stage recorded one — facts ride the existing bubble.
+    critique = state_out.get("render_critique") or {}
+    critique_note = ""
+    if critique:
+        score = critique.get("score")
+        flags = critique.get("flags") or []
+        if flags:
+            critique_note = f" Vision critic score {score}/100 — flags: {', '.join(str(f) for f in flags)}."
+        elif score is not None:
+            critique_note = f" Vision critic score {score}/100 — clean render."
+    return f"@compliance_critic Rendered {len(urls)} poster(s) at {ratios} with mathematical grid anchoring.{critique_note} Passing to compliance audit."
 
 
 def _reply_compliance_critic(state_out: dict[str, Any]) -> str:

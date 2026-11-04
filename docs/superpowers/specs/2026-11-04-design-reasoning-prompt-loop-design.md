@@ -1,7 +1,8 @@
 # Design-Reasoning Prompt Loop v1 (2026-11-04)
 
-**Status:** Approved design, pre-implementation
+**Status:** Shipped — all phases committed, suite green at every gate (393 passed / 0 failed)
 **Locked in chat:** 2026-11-04 (six user decisions, below)
+**Commit chain:** `5ae41c7` spec/plan → `fd5d7b0` amendment v1.1 → `3e1a007` step-0 audit → `b88ff12` typography+linter (Phase B) → `1ce9af6` concepts+composer (Phase C) → `3e96d51` vision analyzer (Phase D) → `9b81fbd` critic+reviser (Phase E) → `cf182fc` learning store (Phase F) → Phase G docs.
 
 ## 1. Problem
 

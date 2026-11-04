@@ -40,14 +40,14 @@ Rather than relying on fragile local computer vision (CV) segmentation, bounding
         - Automates Google Flow (ImageFX) with persistent Chromium profile
         - Generates complete, photorealistic commercial ad posters
           (scene backdrop, product integration, typography, badges, and layout)
-        - Zero-Quota Safe: falls back to curated photographic staging plates (_scene-plates/)
+        - Sole typography author: Flow bakes ALL text (amendment v1.1)
         ▼
 [ Multi-format publish: 1:1, 9:16, 16:9, A4 (+ 4:3, 3:4, 4:5, 2:3, 11:17) ]
         PNGs land in backend/static/renders/{run_id}/iter{N}/ and are
         served as URLs by FastAPI.
 ```
 
-**Key design rule (D-10):** an LLM failure (quota, outage, bad key) **never fails a run** — every agent falls back to a deterministic baseline (rule-based templates + curated staging plates), so CLEO works fully offline with zero Gemini usage.
+**Key design rule (D-10):** an LLM failure (quota, outage, bad key) **never fails a run** — every agent falls back to a deterministic baseline (rule-based personas, the six-angle copy matrix, seeded concept decks, CV-only vision facts). One hard boundary, per **spec amendment v1.1**: **Google Flow is the sole typography author** — the code-drawn text layer is deleted, so poster *pixels* require Flow. Offline/unauthenticated runs still plan, write copy, generate concepts and critique (CV facts), and render scene-only compositions with **no typography** instead of drawing code-generated text.
 
 ---
 
@@ -70,14 +70,29 @@ Design: `docs/superpowers/specs/2026-10-26-plan-first-chat-router-design.md` · 
 | # | Agent (file) | Refines | LLM | Deterministic fallback |
 |---|---|---|---|---|
 | 1 | Market Intelligence — `market_intelligence.py` | Audience persona, core USP, moodboard keywords, tone, 3 value props | Gemini (optional) | Rule-based persona/USP templates |
-| 2 | Visual Art Director — `art_director.py` | 6-angle psychology matrix (social proof → value comparison), A/B variants, hero words, badge/tag, staging archetype | Gemini (optional) | Category → archetype map + curated hero words |
-| 3 | Canvas Builder — `canvas_builder.py` | Master prompt synthesis, ratio re-layout, and Google Flow engine orchestration | Google Flow / Image Gen | Curated staging plates + layout engine |
+| 2 | Visual Art Director — `art_director.py` | 6-angle psychology matrix (social proof → value comparison), A/B variants, design-reasoning loop steps 1-4 (vision facts → concepts → filter → scene compose), badge/tag | Gemini (optional) | Six-angle templates + seeded concept deck (no LLM) |
+| 3 | Canvas Builder — `canvas_builder.py` | Master prompt synthesis, ratio re-layout, and Google Flow engine orchestration | Google Flow / Image Gen | Scene-only gradient render (no typography) when Flow is unauthenticated |
 | 4 | Compliance Critic — `compliance_critic.py` | Creative quality validation, contrast review, safe zones, and direct approval for Flow posters | **Self-contained** | Rule-based audit & automatic sign-off |
 
 ```
 market_intel → art_director → canvas_builder → compliance_critic
                                     ↑____(rebuild loop if needed)____↑
 ```
+
+### 🧠 Design-reasoning prompt loop (steps 1-8)
+
+Poster prompts are *reasoned*, not fill-in-the-blank: the Art Director runs an 8-component loop (`backend/app/agents/design_loop/`) that studies the actual product photo, generates divergent scene concepts, composes a natural-language scene paragraph, lints it, and learns from how renders score:
+
+1. **Product Vision Analyzer** (`cv_tools/vision_facts.py`) — deterministic CV facts from the real photo (shape, dominant colors, brightness, contrast, edge density, material guess); Gemini adds semantic judgment when a key is present (judgment fields stay empty offline).
+2. **Concept Generator** (`design_loop/concepts.py`) — 3 divergent concepts (scene / camera / lighting / mood / color grade / named text-safe zone), one-shot Gemini when live, deterministic seeded slot engine offline.
+3. **Diversity & Fit Filter** — rejects near-duplicates, color-clashing grades (ΔE 2000 vs the product's dominant tone) and category-norm violations; maps **A = best-fitting, B = most divergent** (never a reskin). Rejected concepts surface in chat as "considered" notes.
+4. **Prompt Composer** (`design_loop/compose.py`) — one natural-language scene paragraph + the single-author typography block; replaces the structured template on the Flow full-poster path only.
+5. **Prompt Linter** (`design_loop/lint.py`) — pure rules: banned filler ("8K", "ultra HD", "masterpiece"), contradiction pairs, duplicated clauses, length cap; **validates** the copy words survive into the prompt (Flow bakes the typography). Output is the only prompt Flow sees.
+6. **Vision Critic** (`cv_tools/render_critique.py`) — CV critique of the active aspect's render: product prominence, reserved-zone negative space, tonal balance → score + flags; Gemini vibe/realism judgment when live.
+7. **Prompt Reviser** (`design_loop/revise.py`) — flag-driven rewrite → one re-render of the active aspect, **≤2 rounds**, improvement-gated (latest good render ships, D-10); offline it is a strict no-op. Other ratios re-derive from the final prompt — no extra Flow calls.
+8. **Learning Store** (`db/learning_store.py`, table `prompt_learnings`) — append-only outcomes; top-scoring attribute combos advisory-bias later concept decks for the same category. Best-effort like the manifest: a missing table never fails a run.
+
+Design + phase plan: `docs/superpowers/specs/2026-11-04-design-reasoning-prompt-loop-design.md` (amendment v1.1: **Google Flow bakes ALL typography** — the PIL/HTML text-drawing layer is deleted; offline runs render scene-only compositions with no text).
 
 ---
 
@@ -95,13 +110,13 @@ market_intel → art_director → canvas_builder → compliance_critic
     ```
   * **Studio UI Integration:** Studio Header displays a live Google Flow status indicator and provides one-click connect/disconnect modals (`/api/google-flow/*`).
 
-* **Curated Photographic Scene Plates & Staging Archetypes:** `templates/_scene-plates/` (desk / festive / kitchen / nature / studio × flat-lay / straight-on) provide high-resolution SVG + PNG compositions for commercial scenes, serving as an instant, zero-cost offline fallback whenever Google Flow is unauthenticated.
+* **Curated Photographic Scene Plates & Staging Archetypes:** `templates/_scene-plates/` (desk / festive / kitchen / nature / studio × flat-lay / straight-on) are design-reference assets for the standalone agents and demos; the active canvas pipeline no longer composites plates.
 
-* **HTML template engine (`html`, opt-in via `CLEO_RENDER_ENGINE=html`):** Headless-Chromium rendering (Playwright, pinned Chromium 156) of the 6 poster templates in `templates/` (bold-editorial, minimal-premium, neo-brutalist, product-hero, sale-urgency, split-diagonal).
+* **Parked HTML template engine:** the headless-Chromium template renderer (`app/render`, 6 poster templates) is retired from the pipeline — it was a code-drawn *text author*, which amendment v1.1 forbids. Its modules and standalone tests remain parked under `backend/app/render/`.
 
-* **Deterministic Badge Engine (`app/agents/badge_engine.py`):** Injects urgency, trust, guarantee, and discount badges (pills, bursts, ribbons) with responsive coordinate scaling across aspect ratios.
+* **Deterministic Badge Engine (`app/agents/badge_engine.py`):** resolves exactly one urgency/trust/discount claim per variant (`badge_kind` + `discount_tag`, clamped ≤25 chars) — the claim *words* are handed to Flow's typography block; nothing is drawn as a pill anymore.
 
-* **Default PIL engine (`pil`):** Pillow-based offline compositor using shipped fonts (Playfair Display, Outfit, Plus Jakarta Sans, JetBrains Mono in `backend/static/fonts/`).
+* **Default PIL engine (`pil`):** Pillow-based **scene-only** compositor (gradient/backdrop, spotlight, podium, product, logo — never text); it renders the offline fallback when Flow is unauthenticated.
 
 ---
 
@@ -129,7 +144,7 @@ Model strategy: `gemini-3.5-flash-lite` by default — the highest free-tier all
 | Primary Poster Engine | Google Flow Local Pipeline | Full commercial ad poster generation via Playwright browser automation |
 | LLM | `google-generativeai` via `app/llm/gemini.py` | Isolated module, streaming, model fallback chain, quota-safe |
 | Reference Ingestion | Direct Multi-Modal Ingest | Raw product photo preserved as visual reference ingredient (zero CV cropping) |
-| Offline Fallback | Scene Plates & Pillow Comps | Curated photo plates (`templates/_scene-plates/`) for offline zero-quota generation |
+| Offline Fallback | Deterministic Copy + Scene-Only Renders | Rule-based personas / 6-angle matrix / seeded concepts / CV-only critique; renders without typography when Flow is unauthenticated |
 | Frontend | React 19 + Vite + Tailwind | Glassmorphic studio: chat column, interactive canvas, mixboard sidebar, brief panel, brand kit vault |
 | Persistence | SQLite (`backend/data/cleo.db`) | Brand kits, session tokens |
 
@@ -144,7 +159,7 @@ cd backend
 python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-*Runs on `http://localhost:8000`; OpenAPI docs at `/docs`. `GEMINI_API_KEY` in `backend/.env` is optional — without it CLEO runs on deterministic fallbacks.*
+*Runs on `http://localhost:8000`; OpenAPI docs at `/docs`. `GEMINI_API_KEY` in `backend/.env` is optional — without it planning, copy and critique run on deterministic fallbacks. Poster *pixels* additionally require the one-time Google Flow authentication (below); unauthenticated renders are scene-only compositions without typography.*
 
 ### 2. React dashboard
 
@@ -215,4 +230,5 @@ Cleo/
 - [x] **Plan-First Studio Chat:** The Planner proposes a campaign plan card; approve all steps or name specific ones ("do step 3") and only the assigned bots run, each replying in-character with "worked for" badges. Approve-all is one button; "Request changes" refocuses the composer.
 - [x] **A/B Variant Toggle:** Variant A (minimal feature spec) vs B (urgency offer) with distinct psychology angles.
 - [x] **Multi-Ratio Support:** Generate creatives across 1:1, 9:16, 16:9, A4, 4:3, 3:4, 4:5, 2:3, and 11:17.
-- [x] **Zero-Quota Offline Mode:** Unset the Gemini key and run the whole studio on deterministic fallbacks with curated staging plates.
+- [x] **Design-Reasoning Prompt Loop:** Watch the studio study the actual product photo (vision facts), weigh three divergent scene concepts ("considered" notes show what got filtered out), compose + lint the prompt, then critique the render and revise it (≤2 rounds) — all visible in the chat stream.
+- [x] **Offline Deterministic Mode:** Unset the Gemini key and the studio still plans, writes copy, generates concepts and critiques via CV — renders degrade to scene-only compositions (posters require Google Flow; amendment v1.1).
