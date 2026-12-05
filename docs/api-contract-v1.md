@@ -14,7 +14,7 @@
 
 ---
 
-## 1. Endpoint inventory (7 routes)
+## 1. Endpoint inventory (8 routes)
 
 Every route the contract covers in the core conformance suite, and nothing else, is registered by `app.main`. The generation surface comprises the four core endpoints in `api/routes.py` plus the two Brand Kit Vault endpoints in `api/routes_brand.py`, plus the Agent Chat streaming surface in `api/routes_agent.py`.
 
@@ -27,6 +27,7 @@ Every route the contract covers in the core conformance suite, and nothing else,
 | 5 | POST | `/api/brand-kit` | 200 | `api/routes_brand.py` |
 | 6 | GET | `/api/brand-kit/{brand_id}` | 200 | `api/routes_brand.py` |
 | 7 | POST | `/api/agent/chat` | 200 `text/event-stream` (SSE) | `api/routes_agent.py` |
+| 8 | POST | `/api/agent/steer` | 200 | `api/routes_agent.py` |
 
 The seven endpoints are unauthenticated in v1. Row 7 streams under protocol **`CLEO-SSE-Chat-Pipeline/1`** (8-event schema locked in `docs/spec-chat-pipeline-v1.md` §5); its wire vocabulary is governed by that spec, not by a JSON response body in this contract. Pre-stream failures use the standard Section 2 shapes (framework `422`; object `400 product_required`; object `404 brand_not_found`); in-stream hard failures use the `run.error` frame. The former `require_api_key` gate (a no-op unless `CLEO_API_KEY` was set) belonged to the parked Canva Connect router; REQ-7.3 hardening returns with any future authenticated surface.
 

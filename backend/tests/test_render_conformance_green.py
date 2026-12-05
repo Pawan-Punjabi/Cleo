@@ -28,7 +28,11 @@ CONFORMANCE = BACKEND_DIR / "tests" / "test_contract_conformance.py"
 # types ("spotlight", "behind_headline", "podium") were whitelisted in
 # test_generate_ad_full_response_matches_contract. Digest verified against the
 # intentional diff; the old pin predates the Phase-1 staging work.
-CONFORMANCE_SHA256 = "21dd00c08e0a2f886ea767766c32f81677d572f329f90b4f8bae588352653f8c"
+# Re-pinned 2026-11-07: the contract grew additively again — the generative-UI
+# steer endpoint (POST /api/agent/steer) became inventory row 8 in
+# docs/api-contract-v1.md, and the inventory-count assertion moved 7 → 8.
+# Digest verified against that intentional diff.
+CONFORMANCE_SHA256 = "34c658629928e1eb2dfd23086b349e625fe4db53394f29ab1dd7238f2903c6ae"
 
 
 def test_contract_conformance_file_is_untouched():

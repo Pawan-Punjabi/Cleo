@@ -111,101 +111,63 @@ def _draw_logo(poster: Image.Image, el: dict, logo_path: str | None) -> None:
     poster.paste(resized, box[:2], resized)
 
 
+def _resolve_background(bg_img: Image.Image | str | None, size: tuple[int, int]) -> Image.Image | None:
+    """Returns a resized RGBA backdrop image, or None when unavailable."""
+    if isinstance(bg_img, Image.Image):
+        return bg_img.convert("RGBA").resize(size, Image.Resampling.LANCZOS)
+    if isinstance(bg_img, str) and os.path.isfile(bg_img):
+        try:
+            return Image.open(bg_img).convert("RGBA").resize(size, Image.Resampling.LANCZOS)
+        except Exception:
+            return None
+    return None
+
+
+def _load_product_images(
+    product_img_input: Image.Image | str | None,
+    product_images: list[str | Image.Image] | None,
+) -> tuple[Image.Image | None, list[Image.Image]]:
+    """Loads and byte-deduplicates primary + secondary product cutouts."""
+    sources = product_images or ([product_img_input] if product_img_input else [])
+    deduped: list[Image.Image] = []
+    for src in sources:
+        img: Image.Image | None = None
+        if isinstance(src, Image.Image):
+            img = src.convert("RGBA")
+        elif isinstance(src, str):
+            try:
+                img = Image.open(src).convert("RGBA")
+            except Exception:
+                continue
+        if img is not None and not any(img.size == ex.size and img.tobytes() == ex.tobytes() for ex in deduped):
+            deduped.append(img)
+    return (deduped[0] if deduped else None), deduped[1:]
+
+
 def render_poster_image(
     layout: dict,
     product_img_input: Image.Image | str | None = None,
     product_images: list[str | Image.Image] | None = None,
     logo_path: str | None = None,
 ) -> Image.Image:
-    """
-    Renders high-res poster layout into PIL Image.
-    Supports single or multiple product images composed into the same creative.
-
-    When ``layout["full_ai_poster"]`` is True the AI image model has already
-    rendered all text (headline, CTA, discount tag, etc.) directly into the
-    background image.  In that case the renderer returns the AI image as-is
-    without overlaying any code-generated text, badges, or buttons — producing
-    a clean, professional poster identical to how a graphic designer would
-    deliver it.
-    """
+    """Renders poster layout into a PIL Image (full-AI backdrop passthrough or scene-only)."""
     canvas_w = layout["width"]
     canvas_h = layout["height"]
-
-    # ---------------------------------------------------------------
-    # Full AI Poster path: the image model already rendered all text,
-    # badges, and CTA directly into the image — just return it as-is.
-    # ---------------------------------------------------------------
-    if layout.get("full_ai_poster"):
-        bg_img = layout.get("background_image")
-        if bg_img is not None:
-            if isinstance(bg_img, Image.Image):
-                return bg_img.convert("RGBA").resize(
-                    (canvas_w, canvas_h), Image.Resampling.LANCZOS
-                )
-            elif isinstance(bg_img, str) and os.path.isfile(bg_img):
-                try:
-                    return (
-                        Image.open(bg_img)
-                        .convert("RGBA")
-                        .resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
-                    )
-                except Exception:
-                    pass  # fall through to normal rendering
-    
-    poster = Image.new("RGBA", (canvas_w, canvas_h), (15, 23, 42, 255))
-    
-    # Draw Background (AI-generated commercial backdrop or gradient)
     bg_img = layout.get("background_image")
-    if bg_img is not None:
-        if isinstance(bg_img, Image.Image):
-            bg_fitted = bg_img.convert("RGBA").resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
-            poster.paste(bg_fitted, (0, 0))
-        elif isinstance(bg_img, str) and os.path.isfile(bg_img):
-            try:
-                bg_fitted = Image.open(bg_img).convert("RGBA").resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
-                poster.paste(bg_fitted, (0, 0))
-            except Exception:
-                bg_grads = layout.get("background_gradient", ["#0f172a", "#1e293b"])
-                draw_linear_gradient(poster, bg_grads[0], bg_grads[1] if len(bg_grads) > 1 else bg_grads[0])
-        else:
-            bg_grads = layout.get("background_gradient", ["#0f172a", "#1e293b"])
-            draw_linear_gradient(poster, bg_grads[0], bg_grads[1] if len(bg_grads) > 1 else bg_grads[0])
+    resolved_bg = _resolve_background(bg_img, (canvas_w, canvas_h))
+
+    if layout.get("full_ai_poster") and resolved_bg is not None:
+        return resolved_bg
+
+    poster = Image.new("RGBA", (canvas_w, canvas_h), (15, 23, 42, 255))
+    if resolved_bg is not None:
+        poster.paste(resolved_bg, (0, 0))
     else:
         bg_grads = layout.get("background_gradient", ["#0f172a", "#1e293b"])
         draw_linear_gradient(poster, bg_grads[0], bg_grads[1] if len(bg_grads) > 1 else bg_grads[0])
-    
-    draw = ImageDraw.Draw(poster)
-    
-    # Prepare all Product Images
-    all_imgs = []
-    if product_images:
-        for p in product_images:
-            if isinstance(p, str):
-                try:
-                    all_imgs.append(Image.open(p).convert("RGBA"))
-                except Exception:
-                    pass
-            elif isinstance(p, Image.Image):
-                all_imgs.append(p.convert("RGBA"))
-    elif product_img_input:
-        if isinstance(product_img_input, str):
-            try:
-                all_imgs.append(Image.open(product_img_input).convert("RGBA"))
-            except Exception:
-                pass
-        elif isinstance(product_img_input, Image.Image):
-            all_imgs.append(product_img_input.convert("RGBA"))
 
-    prod_img = None
-    secondary_imgs = []
-    if all_imgs:
-        # Deduplicate product cutouts to avoid rendering duplicate cards of identical uploads
-        deduped = []
-        for im in all_imgs:
-            if not any(im.size == ex.size and (im.tobytes() == ex.tobytes()) for ex in deduped):
-                deduped.append(im)
-        prod_img = deduped[0] if deduped else None
-        secondary_imgs = deduped[1:] if len(deduped) > 1 else []
+    draw = ImageDraw.Draw(poster)
+    prod_img, secondary_imgs = _load_product_images(product_img_input, product_images)
 
     # Typography single-author (spec amendment v1.1): text elements in the
     # layout are reserved text-zone plan data; the renderer draws the scene
@@ -307,12 +269,6 @@ def render_poster_image(
                             pos_x = start_tx + s_idx * (thumb_size + 12)
                             if pos_x + thumb_size <= canvas_w - 20:
                                 poster.paste(badge, (pos_x, start_ty), badge)
-            else:
-                # Draw placeholder product box only if no background image is present
-                if bg_img is None:
-                    draw.rectangle([x, y, x + w, y + h], fill=(255, 255, 255, 30), outline=(255, 255, 255, 100), width=2)
-                    draw.text((x + 20, y + h // 2), "[Product Image]", fill=(255, 255, 255, 200))
-
         elif el_type == "logo":
             # REQ-9.2 watermark: geometry comes from the layout element; the
             # file bytes come from the kit. The element carries no

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Layers,
   FolderPlus,
@@ -21,11 +21,17 @@ import {
   Camera
 } from 'lucide-react';
 import { BrandKitVault } from './BrandKitVault';
+import {
+  resolveImagePaths,
+  type AdData,
+  type GenerateAdDirectInput,
+  type IngestData,
+} from '../types/studio';
 
 interface MixboardSidebarProps {
-  onIngestComplete: (data: any) => void;
-  ingestData: any;
-  adData: any;
+  onIngestComplete: (data: IngestData) => void;
+  ingestData: IngestData | null;
+  adData: AdData | null;
   loading: boolean;
   setLoading: (val: boolean) => void;
   canvasFiles?: File[];
@@ -37,7 +43,7 @@ interface MixboardSidebarProps {
   onImageModelChange?: (model: string) => void;
   customPrompt?: string;
   onCustomPromptChange?: (prompt: string) => void;
-  onGenerateAd?: () => void;
+  onGenerateAd?: (direct?: GenerateAdDirectInput) => void;
   adGenerating?: boolean;
 
   // Creative Controls
@@ -144,7 +150,25 @@ export const MixboardSidebar: React.FC<MixboardSidebarProps> = ({
   const [offerObjective, setOfferObjective] = useState('');
   const [productDesc, setProductDesc] = useState('');
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
-  const [filePreviews, setFilePreviews] = useState<{ name: string; url: string }[]>([]);
+  const [prevCanvasFiles, setPrevCanvasFiles] = useState(canvasFiles);
+
+  if (canvasFiles !== prevCanvasFiles) {
+    setPrevCanvasFiles(canvasFiles);
+    if (canvasFiles && canvasFiles.length > 0) {
+      setSelectedFiles(canvasFiles);
+    }
+  }
+
+  const filePreviews = useMemo(
+    () => selectedFiles.map((file) => ({ name: file.name, url: URL.createObjectURL(file) })),
+    [selectedFiles]
+  );
+
+  useEffect(() => {
+    return () => {
+      filePreviews.forEach((p) => URL.revokeObjectURL(p.url));
+    };
+  }, [filePreviews]);
 
   // Single-open accordion + ultra-minimal: only the Brief section at load.
   // Clicking any dropdown closes whichever one is currently open.
@@ -196,28 +220,6 @@ export const MixboardSidebar: React.FC<MixboardSidebarProps> = ({
   };
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
-  React.useEffect(() => {
-    if (canvasFiles && canvasFiles.length > 0) {
-      setSelectedFiles(canvasFiles);
-    }
-  }, [canvasFiles]);
-
-  React.useEffect(() => {
-    if (selectedFiles.length > 0) {
-      const previews = selectedFiles.map(file => ({
-        name: file.name,
-        url: URL.createObjectURL(file)
-      }));
-      setFilePreviews(previews);
-
-      return () => {
-        previews.forEach(p => URL.revokeObjectURL(p.url));
-      };
-    } else {
-      setFilePreviews([]);
-    }
-  }, [selectedFiles]);
-
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       const filesArr = Array.from(e.target.files);
@@ -244,9 +246,8 @@ export const MixboardSidebar: React.FC<MixboardSidebarProps> = ({
     }
 
     setLoading(true);
-    let uploadedData = null;
+    let uploadedData: IngestData | null = null;
 
-    // If photos are provided, quickly ingest them for cutouts
     if (selectedFiles.length > 0) {
       try {
         const formData = new FormData();
@@ -262,7 +263,7 @@ export const MixboardSidebar: React.FC<MixboardSidebarProps> = ({
           body: formData
         });
         if (res.ok) {
-          uploadedData = await res.json();
+          uploadedData = (await res.json()) as IngestData;
           onIngestComplete(uploadedData);
         }
       } catch (err) {
@@ -270,29 +271,20 @@ export const MixboardSidebar: React.FC<MixboardSidebarProps> = ({
       }
     }
 
-    // Immediately trigger commercial poster generation with user-provided reference image
     try {
       if (onGenerateAd) {
-        const effectiveRawPaths = (uploadedData?.raw_image_paths && uploadedData.raw_image_paths.length > 0)
-          ? uploadedData.raw_image_paths
-          : (_ingestData?.raw_image_paths && _ingestData.raw_image_paths.length > 0)
-            ? _ingestData.raw_image_paths
-            : (adData?.raw_image_paths && adData.raw_image_paths.length > 0)
-              ? adData.raw_image_paths
-              : (_ingestData?.raw_image_path ? [_ingestData.raw_image_path] : []);
+        const effectiveRawPaths = resolveImagePaths([
+          { paths: uploadedData?.raw_image_paths, single: uploadedData?.raw_image_path },
+          { paths: _ingestData?.raw_image_paths, single: _ingestData?.raw_image_path },
+          { paths: adData?.raw_image_paths },
+        ]);
+        const effectiveCleanPaths = resolveImagePaths([
+          { paths: uploadedData?.clean_image_paths, single: uploadedData?.clean_image_path },
+          { paths: _ingestData?.clean_image_paths, single: _ingestData?.clean_image_path },
+          { paths: adData?.clean_image_paths },
+        ]);
 
-        const effectiveCleanPaths = (uploadedData?.clean_image_paths && uploadedData.clean_image_paths.length > 0)
-          ? uploadedData.clean_image_paths
-          : (_ingestData?.clean_image_paths && _ingestData.clean_image_paths.length > 0)
-            ? _ingestData.clean_image_paths
-            : (adData?.clean_image_paths && adData.clean_image_paths.length > 0)
-              ? adData.clean_image_paths
-              : (_ingestData?.clean_image_path ? [_ingestData.clean_image_path] : []);
-
-        const effectiveRawPath = uploadedData?.raw_image_path || _ingestData?.raw_image_path || effectiveRawPaths[0] || null;
-        const effectiveCleanPath = uploadedData?.clean_image_path || _ingestData?.clean_image_path || effectiveCleanPaths[0] || null;
-
-        (onGenerateAd as any)({
+        onGenerateAd({
           product_name: productName,
           offer_objective: offerObjective,
           product_description: productDesc,
@@ -308,8 +300,8 @@ export const MixboardSidebar: React.FC<MixboardSidebarProps> = ({
           image_prompt: customPrompt,
           raw_image_paths: effectiveRawPaths,
           clean_image_paths: effectiveCleanPaths,
-          raw_image_path: effectiveRawPath,
-          clean_image_path: effectiveCleanPath,
+          raw_image_path: uploadedData?.raw_image_path || _ingestData?.raw_image_path || effectiveRawPaths[0] || null,
+          clean_image_path: uploadedData?.clean_image_path || _ingestData?.clean_image_path || effectiveCleanPaths[0] || null,
           palette_data: uploadedData?.palette_data || _ingestData?.palette_data || adData?.palette_data,
           product_bbox: uploadedData?.product_bbox || _ingestData?.product_bbox || adData?.product_bbox,
         });

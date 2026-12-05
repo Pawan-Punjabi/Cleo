@@ -1,234 +1,371 @@
-# CLEO — Adaptive Multi-Modal Autonomous Advertisement Poster Studio 🚀
+<div align="center">
 
-> **A prompt-based multi-agent AI system that turns a raw product photo + a creative brief into compliant, high-converting ad posters through an automated Google Flow local pipeline — no manual design tools, no fragile CV cropping.**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/cleo-logo-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/cleo-logo-light.png" />
+  <img alt="Cleo Autonomous Ad Poster Studio" src="docs/assets/cleo-logo-light.png" width="380" />
+</picture>
 
-![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph_cyclic--pipeline-cyan?style=for-the-badge)
-![FastAPI](https://img.shields.io/badge/Backend-FastAPI_Python_3.11-emerald?style=for-the-badge)
-![Google Flow](https://img.shields.io/badge/Poster_Engine-Google_Flow_Local_Pipeline-blue?style=for-the-badge)
-![Gemini](https://img.shields.io/badge/LLM-Gemini__flash--lite__with__deterministic__fallback-purple?style=for-the-badge)
-![React + Vite](https://img.shields.io/badge/Frontend-React_19_--_Vite_--_Tailwind-indigo?style=for-the-badge)
+<br /><br />
 
----
+<img src="docs/assets/cleo-banner.png" alt="Cleo Multi-Modal Autonomous Advertisement Studio — The Four Bear Agents" width="100%" />
 
-## 🌟 What CLEO Actually Is (as-built, October 2026)
+<br /><br />
 
-CLEO is **prompt-driven and multi-modal**: the user provides inputs (a raw product photo and a creative brief), the system **builds an expressive working prompt** from those inputs, and then **four specialist agents each refine the portion of the prompt that belongs to their role**. 
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](backend/requirements.txt)
+[![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688?style=for-the-badge&logo=fastapi&logoColor=white)](backend/app/main.py)
+[![LangGraph](https://img.shields.io/badge/LangGraph-Orchestrator-1C3C3C?style=for-the-badge)](backend/app/agents/orchestrator.py)
+[![React 19](https://img.shields.io/badge/React_19-TypeScript-61DAFB?style=for-the-badge&logo=react&logoColor=111827)](frontend/package.json)
+[![Google Flow](https://img.shields.io/badge/Google_Flow-Reference_Pipeline-4285F4?style=for-the-badge&logo=google&logoColor=white)](backend/app/llm/google_flow.py)
 
-Rather than relying on fragile local computer vision (CV) segmentation, bounding-box midpoints, or pasting cutouts over flat gradients, CLEO drives **whole poster generation through an automated Google Flow local pipeline**. The raw product photo serves as an authentic visual reference ingredient, and the AI model synthesizes complete commercial ad posters with scene staging, typography, and badges across all target aspect ratios.
+<p>
+  <strong>Drop in a single product photo or store URL.</strong><br />
+  Four specialized AI agents collaborate to research positioning, direct photorealistic ad scenes anchored to your exact product photo, compose multi-ratio posters, and audit WCAG readability & visual balance automatically.
+</p>
 
-### The flow in one pass
+[Launch Film](#-watch-cleo-in-action) ·
+[The 4 Bear Agents](#-meet-the-4-bear-agents) ·
+[Reference Flow](#-direct-reference-preservation) ·
+[Architecture & Workflow](#-architecture--workflow) ·
+[How to Work on It](#-how-to-work-on-it)
 
-```
-[ User inputs: raw product photo + creative brief ]
-        │  (name, offer, audience, tone, campaign goal, ratios,
-        │   variant, staging archetype, design style, color theme,
-        │   copy layout, mood tags, brand kit…)
-        ▼
-[ Direct Multi-Modal Reference Ingestion ]
-        - Uploaded product photo preserved as visual reference ingredient
-        - Zero fragile background removal, no local CV cropping
-        ▼
-[ 4 specialist agents refine their slice of the prompt ]
-   1. Market Intelligence  → refines audience, USP, value props, tone
-   2. Visual Art Director  → refines copy & design (6 psychology angles,
-                             A/B variants, hero words, badges, staging archetype)
-   3. Canvas Builder       → synthesizes master prompt & orchestrates generation
-                             via Google Flow local pipeline across all ratios
-   4. Compliance Critic    → validates ad creative quality, aesthetics, and approvals
-        ▼
-[ Automated Google Flow Local Pipeline ]
-        - Automates Google Flow (ImageFX) with persistent Chromium profile
-        - Generates complete, photorealistic commercial ad posters
-          (scene backdrop, product integration, typography, badges, and layout)
-        - Sole typography author: Flow bakes ALL text (amendment v1.1)
-        ▼
-[ Multi-format publish: 1:1, 9:16, 16:9, A4 (+ 4:3, 3:4, 4:5, 2:3, 11:17) ]
-        PNGs land in backend/static/renders/{run_id}/iter{N}/ and are
-        served as URLs by FastAPI.
-```
-
-**Key design rule (D-10):** an LLM failure (quota, outage, bad key) **never fails a run** — every agent falls back to a deterministic baseline (rule-based personas, the six-angle copy matrix, seeded concept decks, CV-only vision facts). One hard boundary, per **spec amendment v1.1**: **Google Flow is the sole typography author** — the code-drawn text layer is deleted, so poster *pixels* require Flow. Offline/unauthenticated runs still plan, write copy, generate concepts and critique (CV facts), and render scene-only compositions with **no typography** instead of drawing code-generated text.
+</div>
 
 ---
 
-## 🏗️ The 4-Agent Refinement Pipeline (LangGraph)
+## 🎬 Watch Cleo in Action
 
-Implemented as a cyclic `StateGraph` in `backend/app/agents/orchestrator.py` sharing one `AdEngineState` dict. The sync run (`POST /api/generate-ad`) executes all four agents unconditionally; the streaming chat pipeline (`POST /api/agent/chat`) is **plan-first** (see below) and emits `CLEO-SSE-Chat-Pipeline/1` events per step.
+> **24-second Launch Film (`1920x1080 @ 30fps`)** — Follow **SUNNY Lemon Soda** from one raw product photograph through all four agents to finished `1:1 Square`, `9:16 Story`, and `4:3 Banner` creatives.
 
-### 💬 Plan-first chat (Planning Router v1)
+<div align="center">
 
-Chat is a co-planning studio, not a fire-and-forget pipeline. A **Planner** agent (graph node #0, `agents/planner.py`) classifies every turn into `plan_propose | amend | execute | chit`:
+<img src="docs/assets/cleo-launch-demo.gif" alt="Cleo Launch Film — Four Bear Agents Turning One Raw Product Photo Into Multi-Ratio Ad Posters" width="100%" />
 
-- **plan_propose / amend** — drafts (or edits) a versioned campaign **plan JSON** (goal, audience, ratios, four steps `market_intel → art_director → canvas_builder → compliance_critic`) and posts it as a plan card. No agents run.
-- **execute** — approves named or all pending steps and routes **only those agents** through a skip-router over the canonical order (assignment ships in state — never a per-turn recompile). `canvas_builder` always pulls the compliance audit; the rebuild loop runs only on render turns.
-- **chit** — status answers in the Planner's voice; with nothing pending, an execute turn degrades to a planner chit too.
+<br />
 
-Sessions persist in SQLite (`chat_sessions` / `chat_messages` in `backend/data/cleo.db` — auto-created on first message). **Prompts are per-turn**: every chat turn synthesizes a brand-new poster prompt from the product brief + that turn's chat message — a previous iteration's prompt is never reused as input (a reference-poster selection only scopes the render ratio, and its `[Reference: ...]` note is planner metadata, stripped from the brief). Specialist bots reply **in-character** (`planner.py` voices + `agent_runtime/replies.py`), live-mode replies stream `llm.delta`, and every turn closes with a two-option next move (clarify-before-fabricating when the brief is empty). New SSE events are **additive**: `plan.updated`, `step.updated`, `agent.message`; `run.completed.final` gains a top-level `plan` key. D-10 holds for the router too: a missing/failed LLM degrades to the deterministic keyword router — a turn never hard-fails.
+**[▶ Watch / Download Full 1080p Render (`Cleo_Render.mp4`)](docs/assets/Cleo_Render.mp4)**
 
-Design: `docs/superpowers/specs/2026-10-26-plan-first-chat-router-design.md` · Plan: `docs/superpowers/plans/2026-10-26-plan-first-chat-router-plan.md`
+</div>
 
-| # | Agent (file) | Refines | LLM | Deterministic fallback |
-|---|---|---|---|---|
-| 1 | Market Intelligence — `market_intelligence.py` | Audience persona, core USP, moodboard keywords, tone, 3 value props | Gemini (optional) | Rule-based persona/USP templates |
-| 2 | Visual Art Director — `art_director.py` | 6-angle psychology matrix (social proof → value comparison), A/B variants, design-reasoning loop steps 1-4 (vision facts → concepts → filter → scene compose), badge/tag | Gemini (optional) | Six-angle templates + seeded concept deck (no LLM) |
-| 3 | Canvas Builder — `canvas_builder.py` | Master prompt synthesis, ratio re-layout, and Google Flow engine orchestration | Google Flow / Image Gen | Scene-only gradient render (no typography) when Flow is unauthenticated |
-| 4 | Compliance Critic — `compliance_critic.py` | Creative quality validation, contrast review, safe zones, and direct approval for Flow posters | **Self-contained** | Rule-based audit & automatic sign-off |
+<details>
+<summary>🎞️ Film Beat Breakdown &amp; GitHub Video Hosting Note</summary>
 
-```
-market_intel → art_director → canvas_builder → compliance_critic
-                                    ↑____(rebuild loop if needed)____↑
-```
+1. **00s – 03s · Raw Input**: A single unedited product shot enters the studio (`SUNNY Fresh Lemon Soda`).
+2. **03s – 08s · Market Intelligence (Blue Bear)**: Extracts target moment (`Busy Mornings`), core promise (`Zero Sugar`), and campaign mood (`Warm & Fresh`).
+3. **08s – 13s · Art Director (Pink Bear)**: Directs headline copy (`"Taste the Sunshine."`), hero lighting, and prop staging around the preserved product.
+4. **13s – 17s · Canvas Builder (Yellow Bear)**: Generates synchronized aspect ratios (`1:1 Square`, `9:16 Story`, `4:3 Banner`) with Google Flow reference injection.
+5. **17s – 21s · Compliance Critic (Green Bear)**: Validates safe margins, collision avoidance, Squint Gate balance, and WCAG contrast.
+6. **21s – 24s · Studio Lockup**: Cleo — Multi-Agent Ad Poster Studio.
 
-### 🧠 Design-reasoning prompt loop (steps 1-8)
+*Tip: GitHub renders `cleo-launch-demo.gif` inline automatically everywhere. You can also open the full lossless `docs/assets/Cleo_Render.mp4` link above (or drag it into GitHub's web Markdown editor if you ever want GitHub's user-attachments `<video>` player).*
 
-Poster prompts are *reasoned*, not fill-in-the-blank: the Art Director runs an 8-component loop (`backend/app/agents/design_loop/`) that studies the actual product photo, generates divergent scene concepts, composes a natural-language scene paragraph, lints it, and learns from how renders score:
-
-1. **Product Vision Analyzer** (`cv_tools/vision_facts.py`) — deterministic CV facts from the real photo (shape, dominant colors, brightness, contrast, edge density, material guess); Gemini adds semantic judgment when a key is present (judgment fields stay empty offline).
-2. **Concept Generator** (`design_loop/concepts.py`) — 3 divergent concepts (scene / camera / lighting / mood / color grade / named text-safe zone), one-shot Gemini when live, deterministic seeded slot engine offline.
-3. **Diversity & Fit Filter** — rejects near-duplicates, color-clashing grades (ΔE 2000 vs the product's dominant tone) and category-norm violations; maps **A = best-fitting, B = most divergent** (never a reskin). Rejected concepts surface in chat as "considered" notes.
-4. **Prompt Composer** (`design_loop/compose.py`) — one natural-language scene paragraph + the single-author typography block; replaces the structured template on the Flow full-poster path only.
-5. **Prompt Linter** (`design_loop/lint.py`) — pure rules: banned filler ("8K", "ultra HD", "masterpiece"), contradiction pairs, duplicated clauses, length cap; **validates** the copy words survive into the prompt (Flow bakes the typography). Output is the only prompt Flow sees.
-6. **Vision Critic** (`cv_tools/render_critique.py`) — CV critique of the active aspect's render: product prominence, reserved-zone negative space, tonal balance → score + flags; Gemini vibe/realism judgment when live.
-7. **Prompt Reviser** (`design_loop/revise.py`) — flag-driven rewrite → one re-render of the active aspect, **≤2 rounds**, improvement-gated (latest good render ships, D-10); offline it is a strict no-op. Other ratios re-derive from the final prompt — no extra Flow calls.
-8. **Learning Store** (`db/learning_store.py`, table `prompt_learnings`) — append-only outcomes; top-scoring attribute combos advisory-bias later concept decks for the same category. Best-effort like the manifest: a missing table never fails a run.
-
-Design + phase plan: `docs/superpowers/specs/2026-11-04-design-reasoning-prompt-loop-design.md` (amendment v1.1: **Google Flow bakes ALL typography** — the PIL/HTML text-drawing layer is deleted; offline runs render scene-only compositions with no text).
+</details>
 
 ---
 
-## 🖼️ Rendering Engines & Image Generation
+## 🧸 Meet the 4 Bear Agents
 
-* **Google Flow local pipeline (primary poster generator):** Browser-automation engine (`backend/app/llm/google_flow.py`) that drives **Google Flow** (`https://flow.google.com/` / ImageFX) via Playwright with a persistent Chromium profile (`backend/data/google_flow_profile/`). It generates the **entire commercial ad poster** in one cohesive pass — synthesizing the scene backdrop, authentic product integration, typography, and badges across all target ratios.
-  * **One-Time Authentication (CLI):**
-    ```bash
-    python backend/scripts/setup_google_flow.py
-    ```
-    *Launches a visible Chromium window. Sign into your Google account, verify that Google Flow loads, and press Enter in the terminal to save the session.*
-  * **Direct CLI Verification:**
-    ```bash
-    python backend/scripts/test_generate_flow.py
-    ```
-  * **Studio UI Integration:** Studio Header displays a live Google Flow status indicator and provides one-click connect/disconnect modals (`/api/google-flow/*`).
+Every campaign run is executed by four distinct agents—available together in the **Interactive ReAct Chat Studio** (`POST /api/agent/chat`), inside the **Sync LangGraph Graph** (`POST /api/generate-ad`), and individually as **Standalone CLIs** under [`backend/app/agents/standalone/`](backend/app/agents/standalone/).
 
-* **Curated Photographic Scene Plates & Staging Archetypes:** `templates/_scene-plates/` (desk / festive / kitchen / nature / studio × flat-lay / straight-on) are design-reference assets for the standalone agents and demos; the active canvas pipeline no longer composites plates.
-
-* **Parked HTML template engine:** the headless-Chromium template renderer (`app/render`, 6 poster templates) is retired from the pipeline — it was a code-drawn *text author*, which amendment v1.1 forbids. Its modules and standalone tests remain parked under `backend/app/render/`.
-
-* **Deterministic Badge Engine (`app/agents/badge_engine.py`):** resolves exactly one urgency/trust/discount claim per variant (`badge_kind` + `discount_tag`, clamped ≤25 chars) — the claim *words* are handed to Flow's typography block; nothing is drawn as a pill anymore.
-
-* **Default PIL engine (`pil`):** Pillow-based **scene-only** compositor (gradient/backdrop, spotlight, podium, product, logo — never text); it renders the offline fallback when Flow is unauthenticated.
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/assets/bear-blue.png" width="110" alt="Blue Bear — Market Intelligence" /><br />
+      <strong>Market Intelligence</strong><br />
+      <sub><em>"Finds the angle."</em></sub><br /><br />
+      <sub>Analyzes product brief, audience signals, USP hooks, tone of voice, moodboard keywords, and brand palette cues.</sub><br /><br />
+      <a href="backend/app/agents/market_intelligence.py"><code>market_intelligence.py</code></a>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/assets/bear-pink.png" width="110" alt="Pink Bear — Art Director" /><br />
+      <strong>Art Director</strong><br />
+      <sub><em>"Directs the scene."</em></sub><br /><br />
+      <sub>Crafts dual creative directions (Variant A &amp; B), commercial photography prompts, typography hierarchy, and copy layouts.</sub><br /><br />
+      <a href="backend/app/agents/art_director.py"><code>art_director.py</code></a>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/assets/bear-yellow.png" width="110" alt="Yellow Bear — Canvas Builder" /><br />
+      <strong>Canvas Builder</strong><br />
+      <sub><em>"Builds every size."</em></sub><br /><br />
+      <sub>Uploads your clean product reference photo into Google Flow, injects engineered scene prompts, and renders multi-ratio posters.</sub><br /><br />
+      <a href="backend/app/agents/canvas_builder.py"><code>canvas_builder.py</code></a>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/assets/bear-green.png" width="110" alt="Green Bear — Compliance Critic" /><br />
+      <strong>Compliance Critic</strong><br />
+      <sub><em>"Checks every detail."</em></sub><br /><br />
+      <sub>Runs WCAG 2.1 AA/AAA contrast audits, Squint Gate readability checks, saliency/gaze alignment, and auto-rebuilds up to 3 iterations.</sub><br /><br />
+      <a href="backend/app/agents/compliance_critic.py"><code>compliance_critic.py</code></a>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## 🧩 Standalone Agents (no LangSmith, decoupled from the graph)
+## 🎯 Direct Reference Preservation
 
-`backend/app/agents/standalone/` contains the four agents as **self-contained, individually runnable modules** — each with its own agent card (name / description / tools), prompt, LLM access, and deterministic fallback:
+Generic text-to-image prompts hallucinate labels and packaging. Cleo ingests your raw upload directly without destructive guesswork, **preloads the product photo into Google Flow in the background**, and pairs it as a visual ingredient alongside the Art Director's scene prompt—preserving authentic branding, typography, and artwork across every generated creative.
 
-```powershell
-python -m app.agents.standalone.market_intelligence_agent --demo
-python -m app.agents.standalone.art_director_agent --demo
-python -m app.agents.standalone.canvas_builder_agent --demo      # deterministic, 0 quota
-python -m app.agents.standalone.compliance_critic_agent --demo   # deterministic, 0 quota
+<div align="center">
+  <img src="docs/assets/cleo-before-after.png" alt="Before and After Reference Preservation — Raw Product Photo to Finished Kerala Banana Chips Ad Poster" width="100%" />
+</div>
+
+<details>
+<summary>💬 Preview: Interactive Studio Chat &amp; Agent Tool Cards</summary>
+
+<br />
+<div align="center">
+  <img src="docs/assets/cleo-studio-chat.jpg" alt="Cleo Studio Chat Workspace UI showing Market Intelligence agent results" width="520" />
+</div>
+
+</details>
+
+---
+
+## 🧭 Architecture & Workflow
+
+Cleo exposes **two synchronized execution modes** backed by a single product-ingestion, Brand Kit Vault, Google Flow, and CV compliance layer:
+
+```mermaid
+flowchart LR
+    U["📸 Product Photo / 🌐 Store URL\n+ Optional Brand Kit"] --> INGEST["POST /api/ingest-product\nPOST /api/ingest-url\n+ Google Flow Ref Preload"]
+
+    INGEST --> MODE{"Studio Mode"}
+
+    MODE -->|"Interactive Chat\nPOST /api/agent/chat (SSE)"| REACT["🧠 ReAct Tool-Calling Studio Agent\nplan_campaign · run_market_intelligence\nrun_art_director · render_posters\naudit_posters · edit_artifact · web_search"]
+    MODE -->|"1-Click Generate\nPOST /api/generate-ad"| GRAPH["🔁 LangGraph StateGraph\nmarket_intel → art_director\n→ canvas_builder → compliance_critic"]
+
+    GRAPH -->|"Score < threshold & iter < 3"| GRAPH
+
+    REACT --> FLOW["🎨 Google Flow Local Engine\nPersistent Chromium Workspace\n(Reference Photo + Prompt Injection)"]
+    GRAPH --> FLOW
+
+    FLOW --> OUT["🖼️ Multi-Ratio Ad Posters\n1:1 · 9:16 · 16:9 · 4:3 · 3:4 · 4:5 · 2:3 · 11:17 · A4\n+ Interactive Canvas & Manifest"]
+
+    REACT -->|"Checkpoint / Steer\nPOST /api/agent/steer"| REACT
 ```
 
-Model strategy: `gemini-3.5-flash-lite` by default — the highest free-tier allocation (~500 requests/day vs ~20 for the 3.5+ Flash tiers, limits are per project *and* per model). Per-agent override: `CLEO_AGENT_<KEY>_MODEL=...` in `backend/.env`. Agents 3 and 4 operate deterministically without consuming quota.
+### Supported Poster Aspect Ratios
 
----
-
-## ⚡ Technical Stack (as-built)
-
-| Layer | Component | Notes |
+| Ratios | Dimensions Generated | Common Placement |
 | :--- | :--- | :--- |
-| Backend API | FastAPI (Python 3.11) | `/api/generate-ad` (sync), `POST /api/agent/chat` (SSE streaming), `/api/google-flow/*` |
-| Orchestration | LangGraph cyclic StateGraph | 4 nodes + conditional self-correction loop |
-| Primary Poster Engine | Google Flow Local Pipeline | Full commercial ad poster generation via Playwright browser automation |
-| LLM | `google-generativeai` via `app/llm/gemini.py` | Isolated module, streaming, model fallback chain, quota-safe |
-| Reference Ingestion | Direct Multi-Modal Ingest | Raw product photo preserved as visual reference ingredient (zero CV cropping) |
-| Offline Fallback | Deterministic Copy + Scene-Only Renders | Rule-based personas / 6-angle matrix / seeded concepts / CV-only critique; renders without typography when Flow is unauthenticated |
-| Frontend | React 19 + Vite + Tailwind | Glassmorphic studio: chat column, interactive canvas, mixboard sidebar, brief panel, brand kit vault |
-| Persistence | SQLite (`backend/data/cleo.db`) | Brand kits, session tokens |
+| **`1:1`** | `1024 × 1024` | Social Feed Square (Instagram / Meta) |
+| **`4:5`** / **`3:4`** | `896 × 1120` / `864 × 1152` | Mobile Portrait Feeds & Print Flyers |
+| **`9:16`** | `768 × 1344` | Stories, Reels, Shorts & Vertical Displays |
+| **`16:9`** / **`4:3`** | `1344 × 768` / `1152 × 864` | Widescreen Hero Banners & Display Ads |
+| **`2:3`** / **`11:17`** / **`A4`** | `832 × 1248` / `816 × 1264` / `832 × 1152` | Vertical Posters, Editorial & Print Sheets |
+
+### Core Subsystems
+
+| Layer | Where It Lives | Key Capabilities |
+| :--- | :--- | :--- |
+| **Studio Agent Loop** | [`backend/app/agent/`](backend/app/agent/loop.py) | SSE streaming (`run.started`, `thought`, `tool.started`, `tool.completed`, `artifact`, `plan`, `run.paused`, `run.completed`), deterministic `policy.py`, turn pause/resume checkpoints, and click-to-apply UI card directives (`/api/agent/steer`). |
+| **4-Agent Pipeline** | [`backend/app/agents/`](backend/app/agents/orchestrator.py) | Cyclic LangGraph workflow + iterative `design_loop/` (`concepts.py`, `compose.py`, `lint.py`, `revise.py`) + offer/price badge engine (`badge_engine.py`). |
+| **Google Flow Engine** | [`backend/app/llm/google_flow.py`](backend/app/llm/google_flow.py) | Persistent Playwright Chromium session management, background reference preloading on ingest, DOM automation (`google_flow_dom.py`), and generated asset retrieval back to `/static/renders/`. |
+| **CV & Design Critics** | [`backend/app/cv_tools/`](backend/app/cv_tools/wcag_contrast.py) | WCAG contrast verification (`wcag_contrast.py`), Squint Gate (`squint_gate.py`), contour/gaze math (`contour_gaze.py`), collision bounds (`collision_math.py`), saliency & palette extraction (`saliency_sim.py`, `color_palette.py`). |
+| **Interactive Frontend** | [`frontend/src/`](frontend/src/App.tsx) | Cinematic landing page (`/`) + full multi-modal studio (`/studio.html`) with live SSE reasoning traces, bear avatars, interactive artboard canvas (`InteractiveCanvas.tsx`), and Brand Kit Vault UI (`BrandKitVault.tsx`). |
 
 ---
 
-## 🚀 Quick Start
+## 🛠️ How to Work on It
 
-### 1. FastAPI backend
+### Prerequisites
+
+- **Python 3.11+** (with `pip`)
+- **Node.js 18+** & **npm**
+- **Google Account** for local Google Flow image generation (one-time browser sign-in)
+- **Gemini API Key** *(optional — Cleo runs cleanly in deterministic offline fallback mode when `GEMINI_API_KEY` is omitted)*
+
+---
+
+### 1. Start the Backend Server (FastAPI)
+
+> **Important:** The FastAPI ASGI module is `app.main:app` inside the `backend/` folder. Always launch `uvicorn` from `backend/` using `app.main:app` (not `main:app`).
 
 ```bash
 cd backend
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+python -m venv venv
+
+# Windows (PowerShell):
+.\venv\Scripts\Activate.ps1
+# macOS / Linux:
+# source venv/bin/activate
+
+pip install -r requirements.txt
+playwright install chromium
+
+# Start the API server on port 8000
+uvicorn app.main:app --reload --port 8000
 ```
 
-*Runs on `http://localhost:8000`; OpenAPI docs at `/docs`. `GEMINI_API_KEY` in `backend/.env` is optional — without it planning, copy and critique run on deterministic fallbacks. Poster *pixels* additionally require the one-time Google Flow authentication (below); unauthenticated renders are scene-only compositions without typography.*
+Once running, interactive Swagger docs are available at **`http://127.0.0.1:8000/docs`**.
 
-### 2. React dashboard
+---
+
+### 2. Start the Frontend Workspace (Vite + React 19)
+
+Open a second terminal from the repository root (`Cleo/`):
 
 ```bash
-cd frontend
-npm install       # first time / after cleaning node_modules
+npm --prefix frontend install
 npm run dev
 ```
 
-*Runs on `http://localhost:3000` with API proxying configured in `vite.config.ts`.*
+Vite starts on **`http://localhost:3000`** and automatically proxies `/api`, `/system`, `/static`, and `/sample_data` to `http://127.0.0.1:8000`:
 
-### 3. Google Flow setup (optional)
+- **`http://localhost:3000/`** — Cinematic scrolling product landing experience
+- **`http://localhost:3000/studio.html`** — Multi-Agent Interactive Ad Poster Studio
+
+---
+
+### 3. Connect Google Flow (One-Time Setup)
+
+Cleo generates AI ad scenes using your local persistent Chromium Google Flow workspace so your reference photos stay grounded cleanly without fragile external workarounds. Authenticate **once** using either option:
+
+**Option A — In the Studio UI (Recommended)**
+1. Start both Backend (`:8000`) and Frontend (`:3000`).
+2. Click **Connect Google Flow** in the Studio header (calls `POST /api/google-flow/connect`).
+3. Sign into your Google account in the opened Chromium window; Cleo detects the workspace automatically via `/api/google-flow/status` and saves the persistent browser profile.
+
+**Option B — Interactive CLI Script**
+```bash
+cd backend
+python scripts/setup_google_flow.py
+```
+Log into Google Flow inside the Chromium window, wait until the creation canvas loads, and press **Enter** in your terminal. To smoke-test your saved session directly:
 
 ```bash
-python backend/scripts/setup_google_flow.py
+python scripts/test_generate_flow.py
 ```
 
-### 4. Run the test suite
+---
+
+### 4. Configuration & Environment Variables (`backend/.env`)
+
+Create `backend/.env` if you want to enable live Gemini reasoning or customize storage paths (loaded automatically by `app/main.py` outside `pytest`):
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `GEMINI_API_KEY` | *(unset)* | Enables live Gemini LLM agent reasoning & chat copy. Leave blank to run in deterministic offline fallback mode. |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Override primary Gemini model ID (`gemini.py` falls back cleanly across configured candidates). |
+| `CLEO_ALLOWED_ORIGINS` | `http://localhost:3000` | Comma-separated CORS allowlist for frontend origins. |
+| `CLEO_GOOGLE_FLOW_PROFILE` | `backend/data/google_flow_profile` | Directory storing the persistent Chromium Google Flow session. |
+| `CLEO_FLOW_DEBUG` | `0` | Set to `1` for verbose Google Flow DOM automation diagnostics. |
+| `CLEO_DATA_DIR` / `CLEO_DATABASE_URL` | `backend/data` / SQLite | Override SQLite database path (`cleo.db`) for brand kits, chat sessions, and design learnings. |
+| `CLEO_IMAGE_SEARCH_PROVIDER` | *(default provider)* | Optional search backend setting + `CLEO_BING_API_KEY` for competitor image lookup. |
+| `CLEO_MATTING_MODEL` / `CLEO_MATTING_TIMEOUT` | *(optional)* | Segmentation model / timeout settings for `cv_tools/segmentation.py`. |
+| `CLEO_TEMPLATE_DIR` / `CLEO_RENDER_TIMEOUT` | `templates/` | Directory & timeout overrides used by the HTML template engine. |
+
+---
+
+### 5. Run with Docker Compose (Backend)
+
+A ready [`compose.yaml`](compose.yaml) exposes the FastAPI backend on `127.0.0.1:8000` with persistent volumes for database data, uploads, and renders:
+
+```bash
+docker compose up --build backend
+```
+
+*(Set `GEMINI_API_KEY` in your shell or root environment before running if you want live Gemini calls inside the container.)*
+
+---
+
+### 6. Developer Workflows (CLIs, Tests & Lint)
+
+#### Run Individual Bear Agents Standalone
+Each bear agent is runnable independently via stdin JSON or `--demo` without launching the web UI:
 
 ```bash
 cd backend
-# Run all tests
-python -m pytest tests/ -q
+python -m app.agents.standalone.market_intelligence_agent --demo
+python -m app.agents.standalone.art_director_agent --demo
+python -m app.agents.standalone.canvas_builder_agent --demo
+python -m app.agents.standalone.compliance_critic_agent --demo
 
-# Or run specific feature suites
-python -m pytest tests/test_agent_chat.py -v       # Agent chat streaming
-python -m pytest tests/test_master_prompt.py -v     # Master prompt assembly
-python -m pytest tests/test_ep15_inputs.py -v       # Multi-ratio & design parameters
-python -m pytest tests/test_ep16_badge_engine.py -v # Deterministic badge engine
-python -m pytest tests/test_standalone_agents.py -v # Standalone 4-agent suite
+# Or pipe custom JSON directly:
+echo '{"product_name": "SUNNY Lemon Soda", "offer_objective": "Zero Sugar Refresh"}' | python -m app.agents.standalone.market_intelligence_agent
+```
+
+#### Backend Test Suite (`pytest`)
+Install test dependencies once (`pip install -r backend/requirements-dev.txt`). Notice [`backend/tests/conftest.py`](backend/tests/conftest.py) automatically clears `GEMINI_API_KEY` and isolates a temporary SQLite database so tests run deterministically offline:
+
+```bash
+cd backend
+pytest
+```
+
+Optional headless Chromium HTML-render integration tests (`@pytest.mark.html_render`) are skipped unless `CLEO_HTML_RENDER=1` is set.
+
+#### Frontend Typecheck, Lint & Production Build
+
+```bash
+cd frontend
+npm run lint       # Runs oxlint across frontend sources
+npx tsc --noEmit   # Strict TypeScript check
+npm run build      # Compiles TS + bundles landing & studio pages into dist/
 ```
 
 ---
 
-## 🛠️ Key Project Directories
+## 🔌 API Quick Reference
 
-```
+| Method | Endpoint | Purpose |
+| :--- | :--- | :--- |
+| `POST` | `/api/ingest-product` | Upload 1+ product photos, extract metadata/bboxes, and preload reference asset into Google Flow |
+| `POST` | `/api/ingest-url` | Scrape product photo, title, brand & price metadata from a public URL (8s end-to-end budget) |
+| `POST` | `/api/agent/chat` | Stream interactive ReAct studio agent turns over SSE (supports `cancel_turn_id` & `resume_turn_id`) |
+| `POST` | `/api/agent/steer` | Queue click-to-apply UI card actions (`apply_palette`, `use_variant`, `edit_artifact`, etc.) |
+| `POST` | `/api/generate-ad` | Execute synchronous 4-agent LangGraph campaign generation + critic self-correction loop |
+| `POST` | `/api/compliance-check` | Run standalone WCAG contrast readability check (`foreground_hex`, `background_hex`, `font_size_pt`) |
+| `POST` | `/api/brand-kit` | Create a persistent Brand Kit Vault entry (`primary_hex`, `secondary_hex`, logo, typography, disclaimer) |
+| `GET` | `/api/brand-kit/{brand_id}` | Fetch a saved Brand Kit definition |
+| `GET` | `/system/google-flow/status` | Check persistent Google Flow Chromium login status (`/api/google-flow/status` alias included) |
+| `POST` | `/system/google-flow/connect` | Launch interactive Google Flow login Chromium browser (`/api/google-flow/connect` alias included) |
+| `POST` | `/system/google-flow/cancel` | Cancel an active Google Flow login window |
+
+---
+
+## 📁 Repository Structure
+
+```text
 Cleo/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py                  # FastAPI entrypoint (.env loader, CORS, static mount)
-│   │   ├── api/                     # routes.py, routes_agent.py (SSE chat), routes_brand.py
-│   │   ├── agents/                  # 4 LangGraph agent nodes (intel, director, canvas, critic)
-│   │   │   └── standalone/          # 4 self-contained agents (own cards, prompts, CLIs)
-│   │   ├── agent_runtime/           # per-node instrumented wrappers + run emitter (SSE)
-│   │   ├── canva_engine/            # layout adapter + renderer (rendering kept)
-│   │   ├── llm/                     # gemini.py (isolated SDK), image_gen.py, google_flow.py
-│   │   └── render/                  # templates.py, template_binder.py, decision.py, engine.py
-│   ├── data/                        # cleo.db + google_flow_profile (gitignored, local-only)
-│   ├── scripts/                     # setup_google_flow.py, test_generate_flow.py
-│   ├── static/                      # fonts/ (OFL) + renders/uploads/
-│   └── tests/                       # offline-first pytest suite (contracts, prompts, agents)
-├── frontend/                        # React 19 + Vite studio (chat, canvas, mixboard, brief panel)
-├── templates/                       # 6 poster templates + _scene-plates backgrounds
-├── docs/                            # PRD, architecture, specs, QA reports + evidence
-├── _parked/canva/                   # v1 Canva Connect integration (parked, contract kept)
-├── compose.yaml · Dockerfile        # containerized backend
-└── README.md · DESC.md · DESIGN.md  # this file, project description, frontend design ref
+│   │   ├── main.py                  # FastAPI entrypoint, static mounts, Google Flow status/connect routes
+│   │   ├── ingest_url.py            # Public URL OpenGraph / Schema.org scraper
+│   │   ├── agent/                   # ReAct streaming chat engine (loop, tools, policy, checkpoints, UI cards)
+│   │   ├── agents/                  # 4-agent LangGraph graph + design_loop/ + standalone/ CLIs
+│   │   ├── api/                     # REST & SSE routers (routes.py, routes_agent.py, routes_brand.py)
+│   │   ├── canva_engine/            # PIL compositor & layout adapter
+│   │   ├── cv_tools/                # WCAG contrast, Squint Gate, contour/gaze, saliency, palette & render critique
+│   │   ├── db/                      # SQLAlchemy ORM (brand kits, chat sessions, turn checkpoints, learnings)
+│   │   ├── llm/                     # Google Flow browser automation (google_flow.py, dom), Gemini wrapper & image_gen
+│   │   └── render/                  # HTML/Chromium render helpers & template binder
+│   ├── scripts/                     # One-time setup_google_flow.py & test_generate_flow.py
+│   ├── tests/                       # Pytest deterministic suite + Test_product sample assets
+│   ├── pytest.ini
+│   ├── requirements.txt
+│   └── requirements-dev.txt
+├── frontend/
+│   ├── index.html                   # Scrolling atmospheric Landing Experience (/)
+│   ├── studio.html                  # Interactive Multi-Agent Studio UI (/studio.html)
+│   ├── public/                      # Bear mascot PNGs, SVG marks & landing background assets
+│   └── src/
+│       ├── App.tsx                  # Root studio workspace state & session controller
+│       ├── components/agent/        # Chat column, composer, plan/tool/artifact cards, bear avatars, SSE client
+│       ├── components/canvas/       # Interactive artboard canvas, draft brief card & layout geometry
+│       └── components/              # StudioHeader, MixboardSidebar, BrandKitVault, ErrorBoundary
+├── docs/
+│   ├── assets/                      # README banner, dark/light logos, demo GIF/MP4 & bear avatars
+│   └── ...                          # Architecture, PRD, API contract & agent specs
+├── templates/                       # HTML poster layout templates
+├── _parked/                         # Archived integrations kept out of the active runtime tree
+├── compose.yaml & Dockerfile        # Containerized backend setup
+└── package.json                     # Root convenience scripts (`npm run dev`, `npm run build`)
 ```
 
 ---
 
-## 🎓 Demo Highlights (updated for the current build)
-
-- [x] **Direct Product Reference Ingest:** Upload raw product photos; the system ingests them directly as authentic visual reference ingredients without requiring local CV processing or fragile background removal.
-- [x] **Whole Poster Generation via Google Flow:** Watch the local Google Flow pipeline generate complete, photorealistic commercial ad posters with integrated typography, product staging, and badges.
-- [x] **Prompt Refinement, Live:** The chat column streams each agent's refinement (`run.started` → per-step events → `run.completed`) — watch the brief sharpen into audience + copy + layout in real-time.
-- [x] **Plan-First Studio Chat:** The Planner proposes a campaign plan card; approve all steps or name specific ones ("do step 3") and only the assigned bots run, each replying in-character with "worked for" badges. Approve-all is one button; "Request changes" refocuses the composer.
-- [x] **A/B Variant Toggle:** Variant A (minimal feature spec) vs B (urgency offer) with distinct psychology angles.
-- [x] **Multi-Ratio Support:** Generate creatives across 1:1, 9:16, 16:9, A4, 4:3, 3:4, 4:5, 2:3, and 11:17.
-- [x] **Design-Reasoning Prompt Loop:** Watch the studio study the actual product photo (vision facts), weigh three divergent scene concepts ("considered" notes show what got filtered out), compose + lint the prompt, then critique the render and revise it (≤2 rounds) — all visible in the chat stream.
-- [x] **Offline Deterministic Mode:** Unset the Gemini key and the studio still plans, writes copy, generates concepts and critiques via CV — renders degrade to scene-only compositions (posters require Google Flow; amendment v1.1).
+<div align="center">
+  <sub>Built with 🧸 <strong>Cleo's 4-Agent Studio</strong> — Product truth preserved from raw photo to final poster.</sub>
+</div>

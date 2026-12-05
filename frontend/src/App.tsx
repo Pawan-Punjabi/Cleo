@@ -2,20 +2,27 @@ import { useState, useEffect } from 'react';
 import confetti from 'canvas-confetti';
 import { StudioHeader } from './components/StudioHeader';
 import { MixboardSidebar } from './components/MixboardSidebar';
-import { AgentChatColumn } from './components/chat/AgentChatColumn';
+import { AgentChatColumn } from './components/agent/AgentChatColumn';
 import { InteractiveCanvas } from './components/InteractiveCanvas';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { readStoredBrandId } from './lib/brandKitApi';
-import { posterNameFromRun, type PosterEntry } from './components/chat/chatTypes';
+import { posterNameFromRun, type PosterEntry } from './components/agent/agentTypes';
+import {
+  resolveImagePaths,
+  type AdData,
+  type GenerateAdDirectInput,
+  type IngestData,
+} from './types/studio';
 
 export function App() {
   const [apiOnline, setApiOnline] = useState<boolean>(false);
   const [ingestLoading, setIngestLoading] = useState<boolean>(false);
-  const [ingestData, setIngestData] = useState<any>(null);
+  const [ingestData, setIngestData] = useState<IngestData | null>(null);
   const [canvasFiles, setCanvasFiles] = useState<File[]>([]);
 
   const [adGenerating, setAdGenerating] = useState<boolean>(false);
-  const [adData, setAdData] = useState<any>(null);
+  const [adError, setAdError] = useState<string>('');
+  const [adData, setAdData] = useState<AdData | null>(null);
   const [activeAspect, setActiveAspect] = useState<string>('1:1');
   const [activeVariant, setActiveVariant] = useState<string>('A');
   const [stagingArchetype, setStagingArchetype] = useState<string>('auto');
@@ -56,25 +63,17 @@ export function App() {
       .catch(() => setApiOnline(false));
   }, []);
 
-  const handleIngestComplete = (data: any) => {
+  const handleIngestComplete = (data: IngestData) => {
     setIngestData(data);
     setAdData(null);
   };
 
   const handleGenerateAd = async (
-    variantOrDirect?: string | {
-      product_name?: string;
-      offer_objective?: string;
-      product_description?: string;
-      staging_archetype?: string;
-      image_prompt?: string;
-      raw_image_paths?: string[];
-      clean_image_paths?: string[];
-    },
+    variantOrDirect?: string | GenerateAdDirectInput,
     promptOverride?: string,
     archetypeOverride?: string
   ) => {
-    let direct: any = {};
+    let direct: GenerateAdDirectInput = {};
     let variantToUse = activeVariant;
     if (typeof variantOrDirect === 'string') {
       variantToUse = variantOrDirect;
@@ -84,19 +83,17 @@ export function App() {
 
     const prodName = direct.product_name || ingestData?.product_name || '';
     setAdGenerating(true);
+    setAdError('');
 
     try {
-      const effectiveRaw = (direct.raw_image_paths && direct.raw_image_paths.length > 0)
-        ? direct.raw_image_paths
-        : (ingestData?.raw_image_paths && ingestData.raw_image_paths.length > 0)
-          ? ingestData.raw_image_paths
-          : (direct.raw_image_path ? [direct.raw_image_path] : (ingestData?.raw_image_path ? [ingestData.raw_image_path] : []));
-
-      const effectiveClean = (direct.clean_image_paths && direct.clean_image_paths.length > 0)
-        ? direct.clean_image_paths
-        : (ingestData?.clean_image_paths && ingestData.clean_image_paths.length > 0)
-          ? ingestData.clean_image_paths
-          : (direct.clean_image_path ? [direct.clean_image_path] : (ingestData?.clean_image_path ? [ingestData.clean_image_path] : []));
+      const effectiveRaw = resolveImagePaths([
+        { paths: direct.raw_image_paths, single: direct.raw_image_path },
+        { paths: ingestData?.raw_image_paths, single: ingestData?.raw_image_path },
+      ]);
+      const effectiveClean = resolveImagePaths([
+        { paths: direct.clean_image_paths, single: direct.clean_image_path },
+        { paths: ingestData?.clean_image_paths, single: ingestData?.clean_image_path },
+      ]);
 
       const res = await fetch('/api/generate-ad', {
         method: 'POST',
@@ -132,7 +129,13 @@ export function App() {
         })
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const detail = data?.detail;
+        const message = typeof detail === 'string' ? detail : detail?.message;
+        throw new Error(message || `Poster generation failed (${res.status}).`);
+      }
+      if (!data) throw new Error('The server returned an empty response.');
       setAdData(data);
 
       // EP-18 — the /generate-ad response has no image_prompt key (it carries
@@ -145,7 +148,7 @@ export function App() {
         String(prodName || '')
       );
 
-      setIngestData((prev: any) => ({
+      setIngestData((prev) => ({
         ...(prev || {}),
         product_name: prodName,
         offer_objective: direct.offer_objective ?? ingestData?.offer_objective ?? '',
@@ -161,6 +164,7 @@ export function App() {
       });
     } catch (err) {
       console.error("Ad Generation Error:", err);
+      setAdError(err instanceof Error ? err.message : 'Poster generation failed.');
     } finally {
       setAdGenerating(false);
     }
@@ -249,7 +253,7 @@ export function App() {
   // EP-14 §10 hand-off: the chat column owns only its transcript; run results
   // come up so InteractiveCanvas keeps consuming adData.
   const handleRenderReady = (urls: Record<string, string>) => {
-    setAdData((prev: any) => ({ ...prev, rendered_image_urls: urls }));
+    setAdData((prev) => ({ ...(prev || {}), rendered_image_urls: urls }));
     const firstRatio = Object.keys(urls || {})[0];
     if (urls && !urls[activeAspect] && firstRatio) {
       setActiveAspect(firstRatio);
@@ -261,18 +265,16 @@ export function App() {
     runId?: string,
     imagePrompt?: string
   ) => {
-    setAdData(final);
-    // EP-18 — chat-path renders join the poster registry. The prompt is the
-    // FRESH one this run generated (read off the active variant's spec by
-    // AgentChatColumn) — previous iterations' prompts are never reused.
+    const typedFinal = final as AdData;
+    setAdData(typedFinal);
     addPostersFromRun(
-      String(runId || (final as any).run_id || ''),
-      (final as any).rendered_image_urls as Record<string, string> | undefined,
-      imagePrompt || (final as any).image_prompt || '',
-      String((final as any).product_name || '')
+      String(runId || typedFinal.run_id || ''),
+      typedFinal.rendered_image_urls,
+      imagePrompt || typedFinal.image_prompt || '',
+      String(typedFinal.product_name || '')
     );
-    if (final.active_variant) setActiveVariant(String(final.active_variant));
-    if (final.is_approved) {
+    if (typedFinal.active_variant) setActiveVariant(String(typedFinal.active_variant));
+    if (typedFinal.is_approved) {
       confetti({
         particleCount: 36,
         spread: 55,
@@ -284,16 +286,9 @@ export function App() {
 
   const handleDownload = async () => {
     if (!adData) return;
-    // F-2: two run paths feed `adData`.
-    //  - /api/generate-ad returns BOTH rendered_images (base64) and
-    //    rendered_image_urls (routes.py:240-254).
-    //  - the chat path's run.completed.final strips rendered_images and carries
-    //    only rendered_image_urls (chatTypes.ts:126, §5.5).
-    // Within a map, fall back to the first render when the active aspect is
-    // absent — mirrors RenderCard's `featured`.
-    const pick = (map: any): string | undefined => {
+    const pick = (map?: Record<string, string>): string | undefined => {
       if (!map) return undefined;
-      return map[activeAspect] || (Object.values(map)[0] as string | undefined);
+      return map[activeAspect] || Object.values(map)[0];
     };
     const filename = `CLEO_Poster_${activeAspect.replace(':', 'x')}_Variant${activeVariant}.png`;
 
@@ -344,6 +339,7 @@ export function App() {
           hasAdData={Boolean(adData)}
           chatOpen={chatOpen}
           onToggleChat={() => setChatOpen((o) => !o)}
+          flowRefreshSignal={`${ingestData?.clean_image_url || ''}:${adError}`}
         />
 
         {/* Main Figma Canvas Workspace Layout */}
@@ -395,6 +391,25 @@ export function App() {
             onSelectPoster={handlePinToStrip}
           />
 
+          {adError && (
+            <div
+              role="alert"
+              className="absolute bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-start gap-2 rounded-[10px] border border-[var(--cleo-block-coral)]/60 bg-white px-3.5 py-2.5 shadow-lg"
+            >
+              <p className="max-w-md text-[11.5px] leading-relaxed text-[var(--studio-danger)]">
+                {adError}
+              </p>
+              <button
+                type="button"
+                onClick={() => setAdError('')}
+                className="text-[11px] leading-none text-black/40 hover:text-black/70"
+                aria-label="Dismiss error"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {/* EP-14 §3.1 — Agent Chat Column, docked as the right-hand panel */}
           {chatOpen && (
             <AgentChatColumn
@@ -412,7 +427,6 @@ export function App() {
               posters={posters}
               referencePosterId={referencePosterId}
               onSelectPoster={handleSelectPoster}
-              onRenamePoster={handleRenamePoster}
               stripPosters={stripPosters}
               onPinToStrip={handlePinToStrip}
               onUnpinFromStrip={handleUnpinFromStrip}

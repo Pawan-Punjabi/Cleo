@@ -7,14 +7,13 @@ Isolations:
 - Live/fallback decision: ``GEMINI_API_KEY`` unset or blank ⇒ fallback
   (``False``); the mode is declared on ``run.started`` before the graph runs
   and is NEVER reported as live when it was not.
-- Streaming: ``generate_content`` with ``stream=True`` — each ``chunk.text``
-  delta is pushed as ``llm.delta`` through the run emitter when one is active
-  (live mode only; in fallback mode no delta ever fires).
+- Streaming: ``generate_content`` with ``stream=True`` — chunks are joined and
+  returned as one completion. The streaming studio agent consumes tool/thought
+  events from its own emitter, not model deltas.
 - Deterministic templates in the node files remain the guaranteed baseline:
   every failure here returns ``None`` and the caller already holds the
   fallback path. A Gemini failure NEVER fails a run by itself.
-- One retry with backoff per call; per-call errors surface as
-  ``log.line{level:"warn"}`` when streaming and via ``logging`` always.
+- One retry with backoff per call; per-call errors surface via ``logging``.
 
 Migration note: ``google-generativeai`` is the legacy SDK (see
 docs/spec-agent-runtime-v1.md §7.4). A later move to ``google-genai`` is a
@@ -81,27 +80,27 @@ def _strip_json_fences(text: str) -> str:
     return text.strip()
 
 
-def _emitter_for_run():
-    """Current streaming emitter, if a chat run is in flight."""
-    from app.agent_runtime.emitter import current_emitter
-
-    return current_emitter.get()
-
-
 def _warn(agent: str, where: str, exc: BaseException) -> None:
     message = f"Gemini call failed for {agent} ({where}): {type(exc).__name__}: {exc}"[:300]
     logger.warning(message)
-    emitter = _emitter_for_run()
-    if emitter is not None:
-        emitter.log_line("warn", message)
+
+
+def _is_quota_or_missing_model(exc: BaseException) -> bool:
+    err_str = str(exc).lower()
+    return (
+        "429" in err_str
+        or "resourceexhausted" in type(exc).__name__.lower()
+        or "quota" in err_str
+        or "404" in err_str
+        or "not found" in err_str
+    )
 
 
 def stream_completion(agent: str, prompt: str) -> Optional[str]:
     """Sync streaming call designed to run inside ``asyncio.to_thread`` workers.
 
     Returns the full completion text on success, or ``None`` on terminal
-    failure after trying fallback models and retries. Each chunk is forwarded as
-    ``llm.delta`` live when an emitter is bound to the current run.
+    failure after trying fallback models and retries.
     """
     try:
         import google.generativeai as genai
@@ -126,28 +125,15 @@ def stream_completion(agent: str, prompt: str) -> Optional[str]:
                 model = genai.GenerativeModel(model_id)
                 response = model.generate_content(prompt, stream=True)
                 chunks = []
-                emitter = _emitter_for_run()
                 for chunk in response:
                     delta = getattr(chunk, "text", None) or ""
                     if not delta:
                         continue
-                    chunks.append(delta)
-                    if emitter is not None:
-                        # llm.delta rides the same thread-safe emit path the
-                        # agent wrappers use; native deltas never leak base64.
-                        emitter.llm_delta(agent, delta[:_MAX_CHUNK_CHARS])
+                    chunks.append(delta[:_MAX_CHUNK_CHARS])
                 return "".join(chunks)
             except Exception as exc:
                 last_error = exc
-                err_str = str(exc).lower()
-                is_quota_or_not_found = (
-                    "429" in err_str
-                    or "resourceexhausted" in type(exc).__name__.lower()
-                    or "quota" in err_str
-                    or "404" in err_str
-                    or "not found" in err_str
-                )
-                if is_quota_or_not_found:
+                if _is_quota_or_missing_model(exc):
                     _warn(agent, f"model {model_id} rate-limited/unavailable, cascading to next candidate", exc)
                     break
                 _warn(agent, f"{model_id} stream attempt {attempt + 1}", exc)
@@ -158,9 +144,6 @@ def stream_completion(agent: str, prompt: str) -> Optional[str]:
             agent,
             candidates,
         )
-        emitter = _emitter_for_run()
-        if emitter is not None:
-            emitter.log_line("warn", f"Gemini failed for {agent}; deterministic fallback applied.")
     return None
 
 
@@ -223,15 +206,7 @@ def complete_json_vision(agent: str, prompt: str, image_path: str) -> Optional[d
                 return parsed if isinstance(parsed, dict) else None
             except Exception as exc:
                 last_error = exc
-                err_str = str(exc).lower()
-                is_quota_or_not_found = (
-                    "429" in err_str
-                    or "resourceexhausted" in type(exc).__name__.lower()
-                    or "quota" in err_str
-                    or "404" in err_str
-                    or "not found" in err_str
-                )
-                if is_quota_or_not_found:
+                if _is_quota_or_missing_model(exc):
                     _warn(agent, f"vision model {model_id} rate-limited/unavailable, cascading", exc)
                     break
                 _warn(agent, f"vision {model_id} attempt {attempt + 1}", exc)

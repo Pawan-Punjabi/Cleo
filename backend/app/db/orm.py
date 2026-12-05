@@ -47,14 +47,14 @@ class BrandKit(Base):
 
 
 class ChatSession(Base):
-    """Plan-first chat session row (spec: plan-first-chat-router §5).
+    """Studio-agent chat session row.
 
     ``session_id`` is the caller-supplied correlator from POST
-    /api/agent/chat — one planner conversation per product context.
+    /api/agent/chat — one agent conversation per product context.
     ``product_context_json`` snapshots the newest product fields seen so a
     restart later today (or next week) resumes with the same creative
-    ingredients. ``plan_json`` is the live campaign plan (null until the
-    planner first proposes one). Both JSON columns are stored as text.
+    ingredients. ``plan_json`` holds the last campaign plan the agent recorded
+    (null until a turn plans one). Both JSON columns are stored as text.
     """
 
     __tablename__ = "chat_sessions"
@@ -71,11 +71,11 @@ class ChatSession(Base):
 
 
 class ChatMessage(Base):
-    """One chat bubble (spec: plan-first-chat-router §5).
+    """One chat bubble.
 
-    ``agent_key`` is null for user rows and the planner/bot id for agent
-    rows ("planner", "market_intel", ...). ``run_id`` links a bot reply to
-    the graph run that produced it so artifacts can be re-read.
+    ``agent_key`` is null for user rows and the agent id for agent rows
+    (currently "agent"). ``run_id`` links a bot reply to the run that produced
+    it so artifacts can be re-read.
     """
 
     __tablename__ = "chat_messages"
@@ -86,6 +86,48 @@ class ChatMessage(Base):
     agent_key: Mapped[Optional[str]] = mapped_column(String(40), default=None)
     text: Mapped[str] = mapped_column(Text)
     run_id: Mapped[Optional[str]] = mapped_column(String(24), default=None)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AgentTurn(Base):
+    """One resumable tool-calling agent turn (POST /api/agent/chat).
+
+    ``status`` is running | paused | completed | error. ``state_json`` holds a
+    sanitized snapshot of the pipeline state (no base64 renders), ``calls_json``
+    the executed tool calls, and ``reply_json`` the thought/message trace.
+    A paused turn is resumed by re-POSTing with ``resume_turn_id``; completed
+    tool calls are never re-executed.
+    """
+
+    __tablename__ = "agent_turns"
+
+    turn_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(64), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="running")
+    message: Mapped[str] = mapped_column(Text)
+    state_json: Mapped[Optional[str]] = mapped_column(Text, default=None)
+    calls_json: Mapped[Optional[str]] = mapped_column(Text, default=None)
+    reply_json: Mapped[Optional[str]] = mapped_column(Text, default=None)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
+
+
+class SessionDirective(Base):
+    """One click-to-apply action from a generative-UI card (POST /api/agent/steer).
+
+    Append-only queue per session: the next fresh turn pops all rows for its
+    session into ``state["ui_directives"]`` so the agent honors card clicks
+    (palette, variant switch, edit instructions). ``action_json`` is the
+    validated card action (see app.agent.ui_cards.validate_action).
+    """
+
+    __tablename__ = "session_directives"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(64), index=True)
+    action_json: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utcnow)
 
 

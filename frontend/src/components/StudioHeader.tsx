@@ -12,10 +12,15 @@ import {
  * Idle -> click -> spinner while the login window is open -> tick when the
  * session is initialized. Status is polled from the pre-existing routes.
  */
-const GoogleFlowButton: React.FC = () => {
+const GoogleFlowButton: React.FC<{
+  generating?: boolean;
+  refreshSignal?: string;
+}> = ({ generating = false, refreshSignal = '' }) => {
   const [status, setStatus] = useState<{ initialized?: boolean; in_progress?: boolean; error?: string | null } | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const wasGeneratingRef = React.useRef(generating);
+  const prevRefreshSignalRef = React.useRef(refreshSignal);
 
   const pollFlowStatus = React.useCallback(async () => {
     try {
@@ -30,20 +35,57 @@ const GoogleFlowButton: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    pollFlowStatus();
+    const id = setTimeout(() => { void pollFlowStatus(); }, 0);
+    return () => clearTimeout(id);
+  }, [pollFlowStatus]);
+
+  useEffect(() => {
+    if (wasGeneratingRef.current && !generating) {
+      const id = setTimeout(() => { void pollFlowStatus(); }, 0);
+      wasGeneratingRef.current = generating;
+      return () => clearTimeout(id);
+    }
+    wasGeneratingRef.current = generating;
+  }, [generating, pollFlowStatus]);
+
+  useEffect(() => {
+    if (refreshSignal === prevRefreshSignalRef.current) return;
+    prevRefreshSignalRef.current = refreshSignal;
+    if (!refreshSignal || refreshSignal === ':') return;
+    const immediate = setTimeout(() => { void pollFlowStatus(); }, 0);
+    const delayed = setTimeout(() => { void pollFlowStatus(); }, 4000);
+    return () => {
+      clearTimeout(immediate);
+      clearTimeout(delayed);
+    };
+  }, [refreshSignal, pollFlowStatus]);
+
+  useEffect(() => {
+    const onFocus = () => {
+      pollFlowStatus();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   }, [pollFlowStatus]);
 
   useEffect(() => {
     if (!connecting && !status?.in_progress) return;
+    let consecutiveFailures = 0;
     const interval = setInterval(async () => {
       const data = await pollFlowStatus();
-      if (data?.initialized) {
-        setConnecting(false);
-      } else if (connecting && data && !data.in_progress) {
-        // Login window closed without completing.
+      if (!data) {
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= 3) {
+          setConnecting(false);
+          setStatus((prev) => (prev ? { ...prev, in_progress: false } : prev));
+        }
+        return;
+      }
+      consecutiveFailures = 0;
+      if (!data.in_progress) {
         setConnecting(false);
       }
-    }, 2000);
+    }, 3000);
     return () => clearInterval(interval);
   }, [connecting, status?.in_progress, pollFlowStatus]);
 
@@ -67,13 +109,27 @@ const GoogleFlowButton: React.FC = () => {
     }
   };
 
-  if (status?.initialized) {
+  const handleCancelFlow = async () => {
+    try {
+      await fetch('/api/google-flow/cancel', { method: 'POST' });
+    } catch {
+      // ignore network error on cancel
+    } finally {
+      setConnecting(false);
+      setStatus((prev) => (prev ? { ...prev, in_progress: false } : prev));
+      await pollFlowStatus();
+    }
+  };
+
+  const isConnecting = connecting || status?.in_progress === true;
+
+  if (status?.initialized && !isConnecting) {
     return (
       <button
         type="button"
-        disabled
-        title="Google Flow connected"
-        className="rounded-[50px] px-3 min-h-[30px] border border-[#bfe3cb] bg-[#e7f4ec] text-[var(--cleo-success)] font-medium text-[11px] flex items-center space-x-1.5 cursor-default"
+        onClick={handleConnectFlow}
+        title="Google Flow connected — click to verify or reconnect Google account"
+        className="rounded-[50px] px-3 min-h-[30px] border border-[#bfe3cb] bg-[#e7f4ec] hover:bg-[#daf0e2] text-[var(--cleo-success)] font-medium text-[11px] flex items-center space-x-1.5 cursor-pointer transition-colors"
       >
         <CheckCircle2 className="w-3.5 h-3.5" />
         <span className="hidden md:inline">Flow Connected</span>
@@ -81,27 +137,34 @@ const GoogleFlowButton: React.FC = () => {
     );
   }
 
+  const needsReauth = Boolean(status?.error && !status?.initialized);
+
   return (
     <button
       type="button"
-      onClick={handleConnectFlow}
-      disabled={connecting || status?.in_progress === true}
-      title={failed || (connecting || status?.in_progress ? 'Waiting for Google login in the flow window…' : 'Connect Google Flow (1-click sign-in)')}
-      className={`rounded-[50px] px-3 min-h-[30px] border font-medium text-[11px] flex items-center space-x-1.5 transition-all cursor-pointer active:scale-[0.98] disabled:cursor-wait ${
-        failed
-          ? 'bg-red-50 text-red-600 border-red-200'
+      onClick={isConnecting ? handleCancelFlow : handleConnectFlow}
+      title={
+        isConnecting
+          ? 'Waiting for Google sign-in in the Chrome window — click to cancel'
+          : failed || status?.error || 'Connect Google Flow (1-click sign-in)'
+      }
+      className={`rounded-[50px] px-3 min-h-[30px] border font-medium text-[11px] flex items-center space-x-1.5 transition-all cursor-pointer active:scale-[0.98] ${
+        failed || needsReauth
+          ? 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100'
           : 'bg-[var(--cleo-canvas)] text-[var(--cleo-ink)] border-[var(--cleo-hairline)] hover:bg-[var(--cleo-surface-soft)]'
       }`}
     >
-      {connecting || status?.in_progress ? (
+      {isConnecting ? (
         <>
           <div className="w-3.5 h-3.5 border-2 border-black/20 border-t-black/70 rounded-full animate-spin" />
-          <span className="hidden md:inline">Connecting…</span>
+          <span className="hidden md:inline">Signing in… (Cancel)</span>
         </>
       ) : (
         <>
           <KeyRound className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">{failed ? 'Retry Flow' : 'Connect Flow'}</span>
+          <span className="hidden md:inline">
+            {failed ? 'Retry Flow' : needsReauth ? 'Reconnect Flow' : 'Connect Flow'}
+          </span>
         </>
       )}
     </button>
@@ -119,6 +182,7 @@ interface StudioHeaderProps {
   apiOnline?: boolean;
   chatOpen?: boolean;
   onToggleChat?: () => void;
+  flowRefreshSignal?: string;
 }
 
 export const StudioHeader: React.FC<StudioHeaderProps> = ({
@@ -132,6 +196,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   apiOnline = false,
   chatOpen = false,
   onToggleChat,
+  flowRefreshSignal = '',
 }) => {
   return (
     <header className="h-11 border-b border-[var(--cleo-hairline)] bg-[var(--cleo-canvas)] px-3.5 flex items-center justify-between gap-3 text-xs z-50">
@@ -173,7 +238,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
       {/* Right Zone: Google Flow / Telemetry / Chat & Primary Action */}
       <div className="flex items-center space-x-2">
         {/* Google Flow connection — one click, spinner, then a tick */}
-        <GoogleFlowButton />
+        <GoogleFlowButton generating={generating} refreshSignal={flowRefreshSignal} />
         {/* API Telemetry */}
         <div className="hidden xl:flex items-center space-x-1.5 px-2.5 py-1 rounded-[50px] bg-[var(--cleo-surface-soft)] border border-[var(--cleo-hairline)] text-[10px] font-mono text-black/60 uppercase tracking-[0.6px]"
           title={apiOnline ? 'FastAPI backend reachable' : 'Backend not reachable — running offline'}>

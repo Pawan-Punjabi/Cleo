@@ -1,16 +1,246 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>CLEO Studio — Autonomous Multimodal Ad Canvas</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-  </head>
-  <body class="bg-[var(--cleo-canvas)] text-[var(--cleo-ink)] font-sans antialiased overflow-hidden">
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cleo — Multi-Modal Autonomous Advertisement Poster Studio</title>
+  <meta name="description"
+    content="Cleo — Multi-Modal Autonomous Advertisement Poster Studio. Experience creative capability across horizons." />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+
+  <!-- Modern Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap"
+    rel="stylesheet" />
+
+  <link rel="stylesheet" href="/landing/style.css" />
+</head>
+
+<body class="stratum-1">
+  <!-- Progress Bar Header -->
+  <div class="scroll-progress-container" aria-hidden="true">
+    <div class="scroll-progress-bar" id="progressBar"></div>
+  </div>
+
+  <!-- Panoramic Fixed Background Layer -->
+  <div class="bg-viewport" aria-hidden="true">
+    <div class="bg-image-wrapper" id="bgWrapper">
+      <img src="/landing/assets/background.jpg?v=20261028_cleo_painterly_bears" alt="Atmospheric panorama background"
+        id="bgImage" class="bg-panoramic-img" />
+    </div>
+    <!-- Stratum Atmospheric Color Grading Overlays -->
+    <div class="atmosphere-overlay" id="atmosphereOverlay"></div>
+    <div class="vignette-overlay"></div>
+    <!-- Interactive Canvas Particles (Stars, Cloud Mist, Meadow Pollen) -->
+    <canvas id="particleCanvas"></canvas>
+  </div>
+
+  <!-- Navigation Bar -->
+  <header class="navbar" id="navbar">
+    <div class="nav-container">
+      <a href="#cosmos" class="brand-logo" id="brandLogo">
+        <span class="brand-logo-icon" aria-label="Cleo logo"></span>
+        <span class="brand-text">Cleo</span>
+      </a>
+
+      <!-- Navigation Stratum Switcher -->
+      <nav class="nav-links" aria-label="Main Navigation">
+        <a href="#cosmos" class="nav-link active" data-stratum="1" id="navLinkCosmos">
+          <span class="dot"></span>
+          <span class="label">Cosmos</span>
+        </a>
+        <a href="#clouds" class="nav-link" data-stratum="2" id="navLinkClouds">
+          <span class="dot"></span>
+          <span class="label">Clouds</span>
+        </a>
+        <a href="#meadow" class="nav-link" data-stratum="3" id="navLinkMeadow">
+          <span class="dot"></span>
+          <span class="label">Meadow</span>
+        </a>
+      </nav>
+
+      <!-- Right Action Controls -->
+      <div class="nav-actions">
+        <!-- Start Button -->
+        <a href="/studio.html" class="nav-start-btn" id="navStartBtn">Start</a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Scroll Container -->
+  <main class="strata-container" id="strataContainer">
+
+    <!-- ==================== SECTION 1: THE COSMOS ==================== -->
+    <section class="stratum-section stratum-cosmos" id="cosmos" data-stratum="1">
+      <!-- 4 Floating Space Bears (Section 1 only) -->
+      <div class="space-bears-layer" aria-hidden="true">
+        <!-- Blue Bear: Top Left -->
+        <div class="space-bear-item bear-blue" title="Explorer Bear">
+          <img src="/landing/assets/bear-blue.png" alt="Blue bear exploring with magnifying glass" class="bear-img" />
+        </div>
+
+        <!-- Yellow Bear: Top Right -->
+        <div class="space-bear-item bear-yellow" title="Coder Bear">
+          <img src="/landing/assets/bear-yellow.png" alt="Yellow bear coding with laptop" class="bear-img" />
+        </div>
+
+        <!-- Pink Bear: Bottom Right -->
+        <div class="space-bear-item bear-pink" title="Artist Bear">
+          <img src="/landing/assets/bear-pink.png" alt="Pink bear painting with brush" class="bear-img" />
+        </div>
+
+        <!-- Green Bear: Bottom Left -->
+        <div class="space-bear-item bear-green" title="Scholar Bear">
+          <img src="/landing/assets/bear-green.png" alt="Green bear writing on notepad" class="bear-img" />
+        </div>
+      </div>
+
+      <div class="content-wrapper cleo-center-wrapper">
+        <h1 class="cleo-monumental-title animate-title">
+          Cleo
+        </h1>
+        <p class="cleo-tagline animate-sub">
+          Multi-Agent Advertisement Poster Studio
+        </p>
+
+        <!-- Bottom Scroll Hint -->
+        <a href="#clouds" class="scroll-cue" id="cosmosScrollCue" aria-label="Scroll down to the clouds">
+          <div class="mouse-icon">
+            <span class="mouse-wheel"></span>
+          </div>
+          <span class="cue-label">Scroll to enter the clouds</span>
+          <span class="cue-arrow">↓</span>
+        </a>
+      </div>
+    </section>
+
+    <!-- ==================== SECTION 2: MULTI AGENT ==================== -->
+    <section class="stratum-section stratum-clouds" id="clouds" data-stratum="2">
+      <div class="content-wrapper">
+        <h2 class="section-title multi-agent-title">
+          Multi Agent
+        </h2>
+
+        <!-- Multi Agent Grid: 2 Left, 1 Big Center, 2 Right -->
+        <div class="multi-agent-grid">
+          <!-- Left Column: 2 Cards -->
+          <div class="agent-column agent-column-side">
+            <!-- Top Left: Blue -> Market Research -->
+            <article class="agent-card bear-video-card" tabindex="0">
+              <div class="video-container">
+                <video class="bear-video" src="/landing/assets/videos/blue-thinking.webm" loop muted playsinline
+                  preload="metadata"></video>
+              </div>
+              <h3 class="agent-bear-name">Market Research</h3>
+            </article>
+
+            <!-- Bottom Left: Green -> Critic Agent -->
+            <article class="agent-card bear-video-card" tabindex="0">
+              <div class="video-container">
+                <video class="bear-video" src="/landing/assets/videos/green-thinking.webm" loop muted playsinline
+                  preload="metadata"></video>
+              </div>
+              <h3 class="agent-bear-name">Critic Agent</h3>
+            </article>
+          </div>
+
+          <!-- Center Column: Cleo Multi-Agent Studio Interface Preview -->
+          <div class="agent-column agent-column-center">
+            <article class="agent-card agent-card-center-showcase" tabindex="0" aria-label="Cleo Multi-Agent Chat Studio Interface">
+              <img src="/landing/assets/section2-center.jpg" alt="Cleo Multi-Agent Advertisement Poster Studio Interface"
+                class="center-showcase-img" loading="eager" />
+            </article>
+          </div>
+
+          <!-- Right Column: 2 Cards -->
+          <div class="agent-column agent-column-side">
+            <!-- Top Right: Yellow -> Canvas Builder (Flipped) -->
+            <article class="agent-card bear-video-card" tabindex="0">
+              <div class="video-container">
+                <video class="bear-video flipped-video" src="/landing/assets/videos/yellow-thinking.webm" loop muted playsinline
+                  preload="metadata"></video>
+              </div>
+              <h3 class="agent-bear-name">Canvas Builder</h3>
+            </article>
+
+            <!-- Bottom Right: Pink -> Art Director (Flipped) -->
+            <article class="agent-card bear-video-card" tabindex="0">
+              <div class="video-container">
+                <video class="bear-video flipped-video" src="/landing/assets/videos/pink-thinking.webm" loop muted playsinline
+                  preload="metadata"></video>
+              </div>
+              <h3 class="agent-bear-name">Art Director</h3>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== SECTION 3: THE MEADOW ==================== -->
+    <section class="stratum-section stratum-meadow" id="meadow" data-stratum="3">
+      <div class="content-wrapper meadow-wrapper">
+        <div class="meadow-header-group">
+          <h2 class="section-title meadow-title-plain">Open your Creative Capabilities with Cleo</h2>
+
+          <!-- Get Started Button -->
+          <div class="meadow-cta-wrap">
+            <a href="/studio.html" class="cleo-get-started-btn" id="meadowGetStartedBtn">
+              <span>Get Started</span>
+              <span class="btn-arrow">&rarr;</span>
+            </a>
+          </div>
+        </div>
+
+        <!-- Footer Bar (Return to the Stars removed) -->
+        <footer class="stratum-footer">
+          <div class="footer-center">
+            <span class="footer-brand">Cleo</span>
+            <span class="footer-copy">&copy; 2026 Multi-Modal Autonomous Advertisement Poster Studio</span>
+          </div>
+        </footer>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Interactive Telemetry Modal -->
+  <div class="modal-backdrop" id="telemetryModal" aria-hidden="true">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="modal-glyph">✦</span>
+          <h3>Atmospheric Flight Telemetry</h3>
+        </div>
+        <button class="modal-close-btn" id="modalCloseBtn" aria-label="Close modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">Real-time coordinates as you traverse the vertical image spectrum:</p>
+        <div class="telemetry-grid">
+          <div class="telemetry-item">
+            <span class="telemetry-label">Active Stratum</span>
+            <span class="telemetry-value" id="modalStratum">01 &bull; Deep Cosmos</span>
+          </div>
+          <div class="telemetry-item">
+            <span class="telemetry-label">Scroll Position</span>
+            <span class="telemetry-value" id="modalScroll">0 px</span>
+          </div>
+          <div class="telemetry-item">
+            <span class="telemetry-label">Atmospheric Density</span>
+            <span class="telemetry-value" id="modalDensity">0.002 atm (Vacuum)</span>
+          </div>
+          <div class="telemetry-item">
+            <span class="telemetry-label">Ambient Luminance</span>
+            <span class="telemetry-value" id="modalLuminance">0.12 Lux (Starlight)</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/landing/script.js"></script>
+</body>
+
 </html>

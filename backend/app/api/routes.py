@@ -323,8 +323,15 @@ async def generate_ad(req: AdGenerationRequest):
     }
     
     from starlette.concurrency import run_in_threadpool
+    from app.llm.image_gen import ImageGenerationError
     try:
         final_state = await run_in_threadpool(graph.invoke, initial_state)
+    except ImageGenerationError as exc:
+        logger.warning("Generate-ad stopped: %s", exc)
+        raise HTTPException(
+            status_code=502,
+            detail={"code": "image_generation_failed", "message": str(exc)},
+        )
     except Exception as exc:
         import traceback
         err_text = traceback.format_exc()

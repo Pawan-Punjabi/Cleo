@@ -12,7 +12,13 @@ from app.canva_engine.renderer import poster_to_base64
 from app.cv_tools.render_critique import critique_render
 from app.db.learning_store import record_concept_outcome
 from PIL import Image
-from app.llm.image_gen import generate_commercial_ad_ratios, generate_image_from_prompt
+from app.llm.gemini import is_live
+from app.llm.image_gen import (
+    ImageGenerationError,
+    generate_commercial_ad_ratios,
+    generate_image_from_prompt,
+    get_last_generation_error,
+)
 from app.render.engine import PilRenderEngine
 
 # backend/  (app/agents/canvas_builder.py -> agents -> app -> backend)
@@ -23,6 +29,17 @@ RENDER_DIR = os.path.join(BASE_DIR, "static", "renders")
 def render_filename(aspect_ratio: str) -> str:
     """Ratio -> file stem. ``1:1`` -> ``1-1``; ``A4`` stays ``A4``."""
     return aspect_ratio.replace(":", "-")
+
+
+def _apply_backdrop_to_layout(layout: dict, backdrop: Image.Image) -> None:
+    """Attaches a resized RGBA AI backdrop to a layout dict and marks it as full-AI."""
+    canvas_w = layout.get("width", 1080)
+    canvas_h = layout.get("height", 1080)
+    backdrop_img = backdrop.copy().convert("RGBA")
+    if backdrop_img.size != (canvas_w, canvas_h):
+        backdrop_img = backdrop_img.resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
+    layout["background_image"] = backdrop_img
+    layout["full_ai_poster"] = True
 
 
 def run_canvas_builder_agent(state: AdEngineState) -> AdEngineState:
@@ -51,7 +68,6 @@ def run_canvas_builder_agent(state: AdEngineState) -> AdEngineState:
         iteration = 1
     iter_dirname = f"iter{iteration}"
     iter_dir = os.path.join(run_dir, iter_dirname)
-    os.makedirs(iter_dir, exist_ok=True)
 
     # Input spec #20 / EP-15: honour the requested ratio set when the caller
     # supplied one; unknown/blank selections fall back to the four canonical ratios.
@@ -126,7 +142,7 @@ def run_canvas_builder_agent(state: AdEngineState) -> AdEngineState:
         for warning in lints_result.warnings:
             logger.warning("Prompt lint at Flow boundary: %s", warning)
         prompt = lints_result.text
-    if use_ai and prompt:
+    if use_ai and prompt and not ai_posters:
         ai_posters = generate_commercial_ad_ratios(
             prompt,
             aspect_ratios,
@@ -135,19 +151,19 @@ def run_canvas_builder_agent(state: AdEngineState) -> AdEngineState:
             staging_archetype=staging_archetype,
         )
         if not ai_posters:
-            warn_msg = (
-                "Image engine returned no background (Google Flow unauthenticated). "
-                "Run 'python backend/scripts/setup_google_flow.py' to authenticate Google Flow."
-            )
-            logger.warning(warn_msg)
-            if "self_correction_logs" in state and isinstance(state["self_correction_logs"], list):
-                state["self_correction_logs"].append(warn_msg)
+            provider = getattr(ai_posters, "provider", "none")
+            if provider != "test":
+                reason = get_last_generation_error() or "Google Flow returned no image."
+                logger.error("Poster generation failed with no fallback: %s", reason)
+                raise ImageGenerationError(f"Poster generation failed — {reason}")
         else:
             logger.info(
                 "Commercial ad backdrops ready (provider=%s, full_ai_poster=%s)",
                 getattr(ai_posters, "provider", "unknown"),
                 getattr(ai_posters, "is_full_ai_poster", False),
             )
+
+    os.makedirs(iter_dir, exist_ok=True)
 
     # The active aspect owns the critique loop (step 6): "1:1" when present,
     # else the first requested ratio.
@@ -165,27 +181,14 @@ def run_canvas_builder_agent(state: AdEngineState) -> AdEngineState:
 
         canvas_layouts[ar] = layout
 
-        # Full-Fledged Poster Composition: when an AI image is generated (Google Flow / Staging),
-        # attach it as background_image and render the stylish typographic elements, badges, and CTA
         ai_backdrop = ai_posters.get(ar)
         if ai_backdrop is not None:
-            canvas_w = layout.get("width", 1080)
-            canvas_h = layout.get("height", 1080)
-            backdrop_img = ai_backdrop.copy().convert("RGBA")
-            if backdrop_img.size != (canvas_w, canvas_h):
-                backdrop_img = backdrop_img.resize((canvas_w, canvas_h), Image.Resampling.LANCZOS)
-            layout["background_image"] = backdrop_img
-            # The AI image model renders all text (headline, CTA, discount tag)
-            # directly into the image — flag the layout so the renderer skips
-            # code-generated text/badge/button overlays entirely.
-            layout["full_ai_poster"] = True
+            _apply_backdrop_to_layout(layout, ai_backdrop)
 
-        is_full_ai_poster = getattr(ai_posters, "is_full_ai_poster", False)
-        render_clean_paths = [] if is_full_ai_poster else []
         poster = engine.render(
             layout,
             None,
-            render_clean_paths,
+            [],
             logo_path,
             variant_spec=variant_spec,
         )
@@ -233,17 +236,10 @@ def run_canvas_builder_agent(state: AdEngineState) -> AdEngineState:
                 reference_image_path=ref_image_path,
                 staging_archetype=staging_archetype,
             )
+            if backdrop is None:
+                return None, None
             render_layout = dict(layout)
-            if backdrop is not None:
-                canvas_w = layout.get("width", 1080)
-                canvas_h = layout.get("height", 1080)
-                backdrop_img = backdrop.copy().convert("RGBA")
-                if backdrop_img.size != (canvas_w, canvas_h):
-                    backdrop_img = backdrop_img.resize(
-                        (canvas_w, canvas_h), Image.Resampling.LANCZOS
-                    )
-                render_layout["background_image"] = backdrop_img
-                render_layout["full_ai_poster"] = True
+            _apply_backdrop_to_layout(render_layout, backdrop)
             round_poster = engine.render(
                 render_layout, None, [], logo_path, variant_spec=variant_spec
             )

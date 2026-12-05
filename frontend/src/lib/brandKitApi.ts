@@ -71,17 +71,20 @@ export const writeStoredBrandId = (brandId: string): void => {
 };
 
 /** Accepts both §2/§4 shapes: `detail` string, or `detail: {code,message}`. */
-export const readBrandKitDetail = (data: any): { code: string; message: string } | null => {
+export const readBrandKitDetail = (data: unknown): { code: string; message: string } | null => {
   if (!data || typeof data !== 'object') return null;
-  const detail = data.detail;
+  const detail = (data as Record<string, unknown>).detail;
   if (typeof detail === 'string') return { code: '', message: detail };
-  if (detail && typeof detail === 'object' && typeof detail.message === 'string') {
-    return { code: typeof detail.code === 'string' ? detail.code : '', message: detail.message };
+  if (detail && typeof detail === 'object') {
+    const d = detail as Record<string, unknown>;
+    if (typeof d.message === 'string') {
+      return { code: typeof d.code === 'string' ? d.code : '', message: d.message };
+    }
   }
   return null;
 };
 
-const toApiError = (res: Response, data: any): BrandKitApiError => {
+const toApiError = (res: Response, data: unknown): BrandKitApiError => {
   const detail = readBrandKitDetail(data);
   const err = new Error(detail?.message || `Request failed (${res.status}).`) as BrandKitApiError;
   err.code = detail?.code || '';

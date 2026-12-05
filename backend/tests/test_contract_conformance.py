@@ -187,8 +187,9 @@ def test_inventory_matches_registered_routes(contract_text):
     live = _live_endpoints()
     # D8: Brand Kit Vault promoted (6 rows). D9: Agent Chat streaming surface
     # promoted (row 7, POST /api/agent/chat) — the documented inventory is now
-    # seven rows and must match the live app atomically with routes_agent.py.
-    assert len(documented) == 7, f"artifact documents {len(documented)} routes"
+    # eight rows (the generative-UI steer endpoint is row 8) and must match the
+    # live app atomically with routes_agent.py.
+    assert len(documented) == 8, f"artifact documents {len(documented)} routes"
     assert documented == live, (
         f"only in artifact: {sorted(documented - live)}; "
         f"only in app: {sorted(live - documented)}"

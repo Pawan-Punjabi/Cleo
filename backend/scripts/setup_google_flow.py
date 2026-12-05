@@ -44,9 +44,20 @@ def main():
         )
 
         page = context.new_page()
+        last_url = [""]
+
+        def _track_url(frame):
+            try:
+                if frame == page.main_frame:
+                    last_url[0] = (frame.url or "").lower()
+            except Exception:
+                pass
+
+        page.on("framenavigated", _track_url)
         print(f"Navigating to {TARGET_FLOW_URL}...")
         try:
             page.goto(TARGET_FLOW_URL, wait_until="domcontentloaded", timeout=30000)
+            last_url[0] = (page.url or "").lower()
         except Exception as e:
             print(f"[Warning] Initial navigation notice: {e}")
 
@@ -62,19 +73,40 @@ def main():
         except (KeyboardInterrupt, EOFError):
             pass
 
+        try:
+            if not page.is_closed():
+                last_url[0] = (page.url or "").lower()
+        except Exception:
+            pass
+
         print("\nSaving session cookies and closing browser...")
         context.close()
 
-    from app.llm.google_flow import is_flow_profile_initialized
+    from app.llm.google_flow import (
+        is_flow_profile_initialized,
+        _clear_session_expired,
+        _mark_session_expired,
+    )
+    final_url = last_url[0]
+    saw_auth_gate = "accounts.google.com" in final_url or "/about" in final_url
+    reached_flow = (
+        ("flow.google.com" in final_url or "labs.google" in final_url)
+        and not saw_auth_gate
+    )
+    if reached_flow:
+        _clear_session_expired(profile_dir)
+    elif saw_auth_gate:
+        _mark_session_expired(profile_dir=profile_dir)
+
     if is_flow_profile_initialized():
         (profile_dir / ".flow_authenticated").touch()
         print("\n✅ Setup complete! Google account login verified.")
         print(f"Session saved in: {profile_dir}")
         print("Cleo will now use this authenticated session for Google Flow generation.")
     else:
-        print("\n⚠️ Note: No active Google session cookies were detected.")
+        print("\n⚠️ Note: Google Flow sign-in was not completed.")
         print("If you closed the window before finishing login, run this script again.")
-        print("Cleo will continue using commercial staging plates for ad generation in the meantime.")
+        print("Cleo will require Flow sign-in before running Flow generation.")
 
 if __name__ == "__main__":
     main()

@@ -1,8 +1,8 @@
-"""Chat session persistence for the plan-first chat router.
+"""Chat session persistence for the studio agent (POST /api/agent/chat).
 
-All functions are engine-backed and small on purpose (spec: plan-first-chat-router
-§5). JSON columns are``json.dumps`` text — safe parse helper ``_loads`` treats
-any decode failure as missing data so a corrupt row can never 500 a chat turn.
+All functions are engine-backed and small on purpose. JSON columns are
+``json.dumps`` text — safe parse helper ``_loads`` treats any decode failure
+as missing data so a corrupt row can never 500 a chat turn.
 
 Product-context folding rule (newer non-empty wins): a later message that
 supplies ``product_name`` / ``product_description`` / ``offer_objective`` /
@@ -17,7 +17,7 @@ import os
 from typing import Any, Optional
 
 from app.db.engine import get_session
-from app.db.orm import ChatMessage, ChatSession
+from app.db.orm import ChatMessage, ChatSession, SessionDirective
 
 logger = logging.getLogger(__name__)
 
@@ -163,8 +163,42 @@ def save_plan(session_id: str, plan: Optional[dict]) -> None:
         row.plan_json = _dumps(plan)
 
 
+def append_directive(session_id: str, action: dict) -> bool:
+    """Queue one card action for the session's next fresh turn."""
+    if not (session_id or "").strip() or not isinstance(action, dict):
+        return False
+    with get_session() as db:
+        if db.get(ChatSession, session_id) is None:
+            return False
+        db.add(
+            SessionDirective(
+                session_id=session_id,
+                action_json=_dumps(action) or "{}",
+            )
+        )
+    return True
+
+
+def pop_directives(session_id: str, limit: int = 6) -> list[dict[str, Any]]:
+    """Read-and-clear the queued card actions (oldest first) for a new turn."""
+    if not (session_id or "").strip():
+        return []
+    with get_session() as db:
+        rows = (
+            db.query(SessionDirective)
+            .filter(SessionDirective.session_id == session_id)
+            .order_by(SessionDirective.id.asc())
+            .limit(max(1, int(limit)))
+            .all()
+        )
+        actions = [_loads(row.action_json, {}) for row in rows]
+        for row in rows:
+            db.delete(row)
+    return [a for a in actions if isinstance(a, dict) and a]
+
+
 def list_messages(session_id: str, limit: int = 100) -> list[dict]:
-    """Newest-age ordered bubbles (oldest first) for UI replay / planner prompt."""
+    """Newest-age ordered bubbles (oldest first) for UI replay / agent prompt."""
     with get_session() as db:
         rows = (
             db.query(ChatMessage)

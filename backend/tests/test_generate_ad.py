@@ -113,6 +113,33 @@ def test_generate_ad_requires_core_fields(client, renders_dir, missing):
     assert response.status_code == 422
 
 
+def test_generate_ad_fails_without_writing_a_fallback_poster(
+    client, renders_dir, monkeypatch
+):
+    """A dead image engine must surface as an error — never a placeholder render."""
+    import app.agents.canvas_builder as canvas_builder
+    from app.llm.image_gen import AdPostersResult, _set_last_error
+
+    monkeypatch.setattr(
+        canvas_builder,
+        "generate_commercial_ad_ratios",
+        lambda *a, **k: AdPostersResult(provider="none"),
+    )
+    _set_last_error("Google Flow did not finish generating within 180s.")
+
+    response = _generate(
+        client,
+        product_name="Broken Flow",
+        image_prompt="a product on a podium",
+    )
+
+    assert response.status_code == 502
+    detail = response.json()["detail"]
+    assert detail["code"] == "image_generation_failed"
+    assert "Google Flow did not finish" in detail["message"]
+    assert not list(renders_dir.glob("run_*/iter1/*.png"))
+
+
 def test_ingest_product_requires_at_least_one_image(client):
     response = client.post("/api/ingest-product", data={"product_name": "X"})
     assert response.status_code == 400

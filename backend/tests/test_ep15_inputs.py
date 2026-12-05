@@ -338,18 +338,15 @@ def test_require_logo_places_kit_logo_and_unbranded_stays_logoless(tmp_path):
 
 def test_route_seeds_ep15_fields_into_initial_state(client, tmp_path, monkeypatch):
     import app.api.routes_agent as routes_agent
+    from app.agent.loop import TurnOutcome
 
     captured: list[dict] = []
 
-    class _FakeGraph:
-        async def astream(self, initial_state, stream_mode=None):
-            captured.append(initial_state)
-            if False:  # pragma: no cover - makes this an async generator
-                yield None
+    def _fake_turn(**kwargs):
+        captured.append(kwargs["state"])
+        return TurnOutcome("completed", "done", [], [], "final")
 
-    monkeypatch.setattr(
-        routes_agent, "build_chat_engine_graph", lambda **_: _FakeGraph()
-    )
+    monkeypatch.setattr(routes_agent, "run_agent_turn", _fake_turn)
     monkeypatch.setattr(routes_agent, "_write_run_manifest", lambda *a, **k: None)
 
     payload = {
@@ -372,7 +369,7 @@ def test_route_seeds_ep15_fields_into_initial_state(client, tmp_path, monkeypatc
         for _ in resp.iter_lines():
             pass
 
-    assert captured, "graph never received an initial state"
+    assert captured, "the agent never received an initial state"
     seeded = captured[0]
     assert seeded["audience"] == "Urban commuters"
     assert seeded["tone_of_voice"] == "Confident"
